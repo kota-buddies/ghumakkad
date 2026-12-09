@@ -1,0 +1,141 @@
+import { useEffect, useState } from 'react';
+import { IndiaMapView } from './components/IndiaMapView';
+import { ProfileModal } from './components/ProfileModal';
+import { ShareCardModal } from './components/ShareCardModal';
+import { StateDetailView } from './components/StateDetailView';
+import { useTravelStore } from './hooks/useTravelStore';
+import type { IndiaMapDataset } from './types/map';
+import { loadIndiaMapDataset } from './utils/indiaMapData';
+
+export default function App() {
+  const [dataset, setDataset] = useState<IndiaMapDataset | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [activeStateId, setActiveStateId] = useState<string | null>(null);
+  const [isShareOpen, setIsShareOpen] = useState(false);
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
+
+  const {
+    data,
+    toggleStateVisited,
+    toggleDistrictVisited,
+    setDistrictNote,
+    setLayerMode,
+    toggleShowNames,
+    updateProfile,
+    resetAllMap,
+    resetStateDistricts,
+    restoreVisited,
+  } = useTravelStore();
+
+  useEffect(() => {
+    let active = true;
+    loadIndiaMapDataset()
+      .then((loaded) => {
+        if (active) setDataset(loaded);
+      })
+      .catch((err) => {
+        if (active) {
+          setLoadError(
+            err instanceof Error ? err.message : 'Unable to load official India map boundaries.'
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F6F7F5] p-6">
+        <div className="max-w-sm w-full bg-white rounded-2xl border border-[#E2E6E1] p-6 text-center">
+          <h1 className="font-display text-lg font-bold text-[#111915]">Map data unavailable</h1>
+          <p className="text-sm text-[#55605A] mt-2">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-4 px-5 h-10 rounded-xl bg-[#16804D] text-white text-sm font-semibold hover:bg-[#126C40] transition-colors cursor-pointer"
+          >
+            Reload
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!dataset) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#F6F7F5] p-6">
+        <div className="w-10 h-10 rounded-full border-2 border-[#DCE2DB] border-t-[#16804D] animate-spin" />
+        <p className="mt-4 font-display text-base font-semibold text-[#111915]">Ghumakkad</p>
+        <p className="text-xs text-[#6B766F] mt-1">Loading India states &amp; districts…</p>
+      </div>
+    );
+  }
+
+  const activeStateFeature = activeStateId ? dataset.statesById[activeStateId] ?? null : null;
+
+  return (
+    <>
+      {activeStateFeature ? (
+        <StateDetailView
+          dataset={dataset}
+          stateFeature={activeStateFeature}
+          isStateVisited={Boolean(data.visitedStates[activeStateFeature.properties.id])}
+          visitedDistricts={data.visitedDistricts}
+          districtNotes={data.districtNotes}
+          mapColor={data.profile.mapColor}
+          showNames={data.showNames}
+          onBack={() => setActiveStateId(null)}
+          onToggleStateVisited={toggleStateVisited}
+          onToggleDistrictVisited={toggleDistrictVisited}
+          onSaveDistrictNote={setDistrictNote}
+          onToggleShowNames={toggleShowNames}
+          onResetStateDistricts={resetStateDistricts}
+          onRestoreDistricts={(prevDistricts) =>
+            restoreVisited(data.visitedStates, prevDistricts)
+          }
+        />
+      ) : (
+        <IndiaMapView
+          dataset={dataset}
+          layerMode={data.layerMode}
+          showNames={data.showNames}
+          visitedStates={data.visitedStates}
+          visitedDistricts={data.visitedDistricts}
+          stateNotes={data.stateNotes}
+          districtNotes={data.districtNotes}
+          profile={data.profile}
+          onChangeLayerMode={setLayerMode}
+          onToggleShowNames={toggleShowNames}
+          onToggleStateVisited={toggleStateVisited}
+          onToggleDistrictVisited={toggleDistrictVisited}
+          onOpenStateDetail={(stateId) => setActiveStateId(stateId)}
+          onOpenShareCard={() => setIsShareOpen(true)}
+          onOpenProfile={() => setIsProfileOpen(true)}
+          onResetAllMap={resetAllMap}
+          onRestoreVisited={restoreVisited}
+        />
+      )}
+
+      {isShareOpen && (
+        <ShareCardModal
+          dataset={dataset}
+          layerMode={data.layerMode}
+          visitedStates={data.visitedStates}
+          visitedDistricts={data.visitedDistricts}
+          profile={data.profile}
+          onClose={() => setIsShareOpen(false)}
+        />
+      )}
+
+      {isProfileOpen && (
+        <ProfileModal
+          profile={data.profile}
+          onSave={updateProfile}
+          onClose={() => setIsProfileOpen(false)}
+        />
+      )}
+    </>
+  );
+}
