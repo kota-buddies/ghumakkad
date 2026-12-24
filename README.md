@@ -22,3 +22,5 @@ bun run dev   # or: npm run dev
 ```
 
 Pushes to `main` deploy automatically to GitHub Pages.
+
+To publish to Cloudflare Pages (project `ghumakkad-trips`): `tools/deploy.sh`. It needs wrangler logged in.
