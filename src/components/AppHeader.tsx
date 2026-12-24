@@ -1,7 +1,7 @@
 import React from 'react';
 import { Map as MapIcon, Route, Share2 } from 'lucide-react';
 
-export type AppView = 'map' | 'trip';
+export type AppView = 'trip' | 'map';
 
 interface AppHeaderProps {
   view: AppView;
@@ -14,8 +14,8 @@ interface AppHeaderProps {
 }
 
 const TABS = [
-  { key: 'map', label: 'My map', Icon: MapIcon },
   { key: 'trip', label: 'Trip video', Icon: Route },
+  { key: 'map', label: 'My map', Icon: MapIcon },
 ] as const;
 
 export const AppHeader: React.FC<AppHeaderProps> = ({

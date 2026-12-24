@@ -11,13 +11,18 @@ export interface PlaceIndex {
 const COORDINATES = /(-?\d{1,2}\.\d+)\s*[,;\s]\s*(-?\d{1,3}\.\d+)/;
 const EXACT_MATCH = 1000;
 
-export const normalise = (s: string) =>
-  s
+const PLAIN = /^[a-z0-9]+(?: [a-z0-9]+)*$/;
+
+export const normalise = (text: string) => {
+  const lower = text.toLowerCase();
+  // Most of the 70,000 names need nothing more; skipping the rest keeps phones quick
+  if (PLAIN.test(lower)) return lower;
+  return lower
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
+};
 
 let regionNames: Intl.DisplayNames | null = null;
 export function countryName(code: string): string {
@@ -165,6 +170,6 @@ export function parseStops(index: PlaceIndex, text: string): TripStop[] {
   return out;
 }
 
-export function formatDistance(km: number, unit: 'km' | 'mi'): string {
-  return `${Math.round(unit === 'mi' ? km * 0.621371 : km).toLocaleString('en-IN')} ${unit}`;
+export function formatDistance(km: number, unit: 'km' | 'mi', estimated = false): string {
+  return `${estimated ? '~' : ''}${Math.round(unit === 'mi' ? km * 0.621371 : km).toLocaleString('en-IN')} ${unit}`;
 }

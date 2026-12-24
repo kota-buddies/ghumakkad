@@ -142,9 +142,13 @@ export const ShareTripModal: React.FC<ShareTripModalProps> = ({ route, look, sto
       <div className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 pb-8 flex flex-col md:flex-row items-center justify-center gap-6 md:gap-10">
         <div
           className={`relative w-full rounded-[26px] overflow-hidden shadow-2xl shadow-black/55 border border-white/12 shrink-0 ${
-            settings.shape === '16:9' ? 'max-w-[460px]' : 'max-w-[300px] sm:max-w-[330px]'
+            settings.shape === '16:9' ? 'max-w-[460px]' : 'max-w-[330px]'
           }`}
-          style={{ aspectRatio: `${shape.width} / ${shape.height}` }}
+          style={{
+            aspectRatio: `${shape.width} / ${shape.height}`,
+            // Keeps the buttons on screen on short phones
+            width: `min(100%, max(200px, calc((100svh - 330px) * ${shape.width / shape.height})))`,
+          }}
         >
           <canvas ref={posterRef} width={shape.width / 2} height={shape.height / 2} className={media} />
           {video && <video src={video.url} className={media} controls autoPlay muted loop playsInline />}

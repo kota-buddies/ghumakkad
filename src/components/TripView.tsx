@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Pause, Play, Plus, Undo2 } from 'lucide-react';
 import { Reorder } from 'motion/react';
+import { useTripRoads } from '../hooks/useTripRoads';
 import { useTripStore } from '../hooks/useTripStore';
 import type { UserProfile } from '../types/map';
 import type { TripSettings, TripShape, TripStop } from '../types/trip';
@@ -14,7 +15,8 @@ import { AppHeader } from './AppHeader';
 import { ShareTripModal } from './ShareTripModal';
 import { TripStopRow } from './TripStopRow';
 
-const PREVIEW_SHORT_SIDE = 720;
+/** Phones get a lighter preview; the saved video is always full size. */
+const PREVIEW_SHORT_SIDE = window.matchMedia('(max-width: 640px)').matches ? 600 : 720;
 
 interface TripViewProps {
   profile: UserProfile;
@@ -27,6 +29,7 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60))
 export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpenProfile }) => {
   const { trip, setStops, remember, undo, canUndo, updateSettings } = useTripStore();
   const { stops, settings } = trip;
+  const roadsVersion = useTripRoads(stops);
   const theme = useMemo(() => getMapTheme(profile.mapColor), [profile.mapColor]);
 
   const [map, setMap] = useState<TripMap | null>(null);
@@ -62,7 +65,7 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
     const timer = window.setTimeout(() => setRoute(buildTripRoute(map, stops, settings)), 120);
     return () => window.clearTimeout(timer);
     // Only these settings change the route itself; the rest are read while drawing
-  }, [map, stops, videoShape, speed, title]);
+  }, [map, stops, roadsVersion, videoShape, speed, title]);
 
   const look = useMemo(
     () => ({ settings, routeColor: settings.style === 'night' ? theme.shareVisited : theme.primary }),
@@ -170,11 +173,10 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
         {/* Preview */}
         <section aria-label="Preview" className="md:sticky md:top-20">
           <div
-            className="relative mx-auto rounded-3xl border border-[#E2E6E1] overflow-hidden shadow-2xs bg-[#86CBDD]"
+            className="trip-preview relative mx-auto rounded-3xl border border-[#E2E6E1] overflow-hidden shadow-2xs bg-[#8FD3F4]"
             style={{
               aspectRatio: `${shape.width} / ${shape.height}`,
-              width: `min(100%, calc((100vh - 170px) * ${shape.width / shape.height}))`,
-              minWidth: 'min(100%, 230px)',
+              ['--ratio' as string]: shape.width / shape.height,
             }}
           >
             <canvas
@@ -229,8 +231,8 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
                 timeRef.current = (Number(e.target.value) / 1000) * Math.max(0, (route?.duration ?? 0) - 0.01);
                 paint();
               }}
-              className="flex-1 min-w-0 h-11 cursor-pointer"
-              style={{ accentColor: theme.primary }}
+              className="trip-range flex-1"
+              style={{ color: theme.primary }}
             />
             <span ref={clockRef} className="text-xs text-[#55605A] tabular-nums" />
           </div>
@@ -308,11 +310,20 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
                 className={`w-4.5 h-4.5 text-[#55605A] transition-transform duration-200 ${showSettings ? 'rotate-180' : ''}`}
               />
             </button>
-            {showSettings && <SettingsPanel settings={settings} accentColor={look.routeColor} onChange={updateSettings} />}
+            {showSettings && <SettingsPanel
+                settings={settings}
+                accentColor={look.routeColor}
+                seconds={route?.duration ?? 0}
+                onChange={updateSettings}
+              />}
           </section>
 
           <p className="text-[11px] text-[#6B766F]">
-            Distances are straight-line, not by road. Places from{' '}
+            Road, bus and train distances follow roads from{' '}
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">
+              © OpenStreetMap contributors
+            </a>
+            ; “~” marks an estimate. Flights and boats are straight-line. Places from{' '}
             <a href="https://www.geonames.org" target="_blank" rel="noreferrer" className="underline">
               GeoNames
             </a>{' '}
@@ -337,6 +348,8 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
 interface SettingsPanelProps {
   settings: TripSettings;
   accentColor: string;
+  /** Length of the finished video. */
+  seconds: number;
   onChange: (patch: Partial<TripSettings>) => void;
 }
 
@@ -344,11 +357,11 @@ const FIELD =
   'w-full h-11 px-3 rounded-xl border border-[#DCE1DB] bg-[#FAFBF9] text-base sm:text-sm font-medium text-[#111915] focus:outline-none focus:border-[#111915]';
 const LABEL = 'block text-xs font-semibold text-[#55605A] mb-1.5';
 
-const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, accentColor, onChange }) => (
+const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, accentColor, seconds, onChange }) => (
   <div className="px-4 sm:px-5 pb-5 flex flex-col gap-4">
     <div>
       <span className={LABEL}>Map style</span>
-      <div className="grid grid-cols-5 gap-2">
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
         {(Object.keys(TRIP_STYLES) as Array<keyof typeof TRIP_STYLES>).map((key) => {
           const style = TRIP_STYLES[key];
           return (
@@ -374,6 +387,30 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, accentColor, on
     </div>
 
     <div>
+      <div className="flex items-baseline justify-between">
+        <label htmlFor="trip-speed" className={LABEL}>
+          Speed
+        </label>
+        {seconds > 0 && <span className="text-xs text-[#616D66] tabular-nums">{Math.round(seconds)} sec video</span>}
+      </div>
+      <input
+        id="trip-speed"
+        type="range"
+        min={0.6}
+        max={3}
+        step={0.1}
+        value={settings.speed}
+        onChange={(e) => onChange({ speed: Number(e.target.value) })}
+        className="trip-range w-full"
+        style={{ color: accentColor }}
+      />
+      <div className="flex justify-between text-xs text-[#616D66] -mt-1" aria-hidden="true">
+        <span>Slow</span>
+        <span>Fast</span>
+      </div>
+    </div>
+
+    <div>
       <label htmlFor="trip-title" className={LABEL}>
         Title on the video (optional)
       </label>
@@ -387,7 +424,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, accentColor, on
       />
     </div>
 
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+    <div className="grid grid-cols-2 gap-3">
       <div>
         <label htmlFor="trip-shape" className={LABEL}>
           Shape
@@ -403,22 +440,6 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, accentColor, on
               {s.label}
             </option>
           ))}
-        </select>
-      </div>
-      <div>
-        <label htmlFor="trip-speed" className={LABEL}>
-          Speed
-        </label>
-        <select
-          id="trip-speed"
-          value={settings.speed}
-          onChange={(e) => onChange({ speed: Number(e.target.value) })}
-          className={FIELD}
-        >
-          <option value={0.7}>Slow</option>
-          <option value={1}>Normal</option>
-          <option value={1.5}>Fast</option>
-          <option value={2.2}>Very fast</option>
         </select>
       </div>
       <div>

@@ -1,5 +1,5 @@
 export type TripMode = 'flight' | 'train' | 'bus' | 'car' | 'bike' | 'boat' | 'walk';
-export type TripStyleKey = 'atlas' | 'green' | 'night' | 'rose' | 'paper';
+export type TripStyleKey = 'classic' | 'atlas' | 'green' | 'night' | 'rose' | 'paper';
 export type TripShape = '9:16' | '4:5' | '1:1' | '16:9';
 
 export interface TripStop {
@@ -21,6 +21,7 @@ export interface TripSettings {
   title: string;
   style: TripStyleKey;
   shape: TripShape;
+  /** 1 is a calm pace; higher is faster. */
   speed: number;
   unit: 'km' | 'mi';
   showDistance: boolean;
@@ -45,8 +46,8 @@ export const TRIP_MODES: Array<{ key: TripMode; label: string }> = [
 ];
 
 export const TRIP_SHAPES: Record<TripShape, { label: string; width: number; height: number }> = {
-  '9:16': { label: 'Reel or Story, 9:16', width: 1080, height: 1920 },
-  '4:5': { label: 'Post, 4:5', width: 1080, height: 1350 },
-  '1:1': { label: 'Square, 1:1', width: 1080, height: 1080 },
-  '16:9': { label: 'Wide, 16:9', width: 1920, height: 1080 },
+  '9:16': { label: 'Reel or Story', width: 1080, height: 1920 },
+  '4:5': { label: 'Post (4:5)', width: 1080, height: 1350 },
+  '1:1': { label: 'Square', width: 1080, height: 1080 },
+  '16:9': { label: 'Wide', width: 1920, height: 1080 },
 };

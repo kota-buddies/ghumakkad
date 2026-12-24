@@ -13,7 +13,7 @@ const TripView = lazy(() =>
   import('./components/TripView').then((m) => ({ default: m.TripView }))
 );
 
-const viewFromHash = (): AppView => (window.location.hash === '#trip' ? 'trip' : 'map');
+const viewFromHash = (): AppView => (window.location.hash === '#map' ? 'map' : 'trip');
 
 export default function App() {
   const [view, setView] = useState<AppView>(viewFromHash);
@@ -43,7 +43,7 @@ export default function App() {
     return () => window.removeEventListener('hashchange', syncView);
   }, []);
   const changeView = (next: AppView) => {
-    window.location.hash = next === 'trip' ? 'trip' : 'map';
+    window.location.hash = next;
     window.scrollTo(0, 0);
   };
 
@@ -65,7 +65,8 @@ export default function App() {
     };
   }, []);
 
-  if (loadError) {
+  // The trip video has its own map, so it never waits for the India boundaries
+  if (view === 'map' && loadError) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F6F7F5] p-6">
         <div className="max-w-sm w-full bg-white rounded-2xl border border-[#E2E6E1] p-6 text-center">
@@ -83,7 +84,7 @@ export default function App() {
     );
   }
 
-  if (!dataset) {
+  if (view === 'map' && !dataset) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-[#F6F7F5] p-6">
         <div className="w-10 h-10 rounded-full border-2 border-[#DCE2DB] border-t-[#16804D] animate-spin" />
@@ -93,7 +94,7 @@ export default function App() {
     );
   }
 
-  const activeStateFeature = activeStateId ? dataset.statesById[activeStateId] ?? null : null;
+  const activeStateFeature = activeStateId && dataset ? dataset.statesById[activeStateId] ?? null : null;
 
   return (
     <>
@@ -105,7 +106,7 @@ export default function App() {
             onOpenProfile={() => setIsProfileOpen(true)}
           />
         </Suspense>
-      ) : activeStateFeature ? (
+      ) : activeStateFeature && dataset ? (
         <StateDetailView
           dataset={dataset}
           stateFeature={activeStateFeature}
@@ -124,7 +125,7 @@ export default function App() {
             restoreVisited(data.visitedStates, prevDistricts)
           }
         />
-      ) : (
+      ) : dataset ? (
         <IndiaMapView
           dataset={dataset}
           layerMode={data.layerMode}
@@ -145,9 +146,9 @@ export default function App() {
           onResetAllMap={resetAllMap}
           onRestoreVisited={restoreVisited}
         />
-      )}
+      ) : null}
 
-      {isShareOpen && (
+      {isShareOpen && dataset && (
         <ShareCardModal
           dataset={dataset}
           layerMode={data.layerMode}

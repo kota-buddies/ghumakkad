@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { TripData, TripMode, TripSettings, TripStop } from '../types/trip';
 import { newStop } from '../utils/tripPlaces';
 
-const STORAGE_KEY = 'ghumakkad_trip_v1';
+const STORAGE_KEY = 'ghumakkad_trip_v2';
 
 const sampleStop = (name: string, lat: number, lon: number, mode: TripMode | '') =>
   newStop({ query: name, name, country: 'IN', lat, lon, mode });
@@ -11,9 +11,9 @@ const defaultTrip = (): TripData => ({
   isSample: true,
   settings: {
     title: '',
-    style: 'atlas',
+    style: 'classic',
     shape: '9:16',
-    speed: 1,
+    speed: 1.8,
     unit: 'km',
     showDistance: true,
     showCities: true,

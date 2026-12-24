@@ -2,6 +2,7 @@ import type { PlacedStop, TripMode, TripSettings, TripStop, TripStyleKey } from 
 import { TRIP_SHAPES } from '../types/trip';
 import type { PlaceIndex, PlaceRow } from './tripPlaces';
 import { buildPlaceIndex, defaultMode, distanceKm, formatDistance, isPlaced } from './tripPlaces';
+import { getRoad, usesRoads } from './tripRoads';
 
 /*
  * Everything on the map lives in Web Mercator units: the world is WORLD wide, y grows downwards.
@@ -12,7 +13,9 @@ const WORLD = 1e6;
 const TAU = Math.PI * 2;
 /** Point spacing of the simplified outlines used when zoomed far out. */
 const COARSE = 70;
-const PATH_STEPS = 160;
+const PATH_STEPS = 240;
+/** Roads run about this much longer than a straight line; used until the real road is known. */
+const DETOUR = 1.2;
 const TEXT_FONT = '"Plus Jakarta Sans", system-ui, sans-serif';
 const DISPLAY_FONT = '"Bricolage Grotesque", system-ui, sans-serif';
 const INK = '#111915';
@@ -25,7 +28,7 @@ interface Shape {
   box: Box;
 }
 interface Line extends Shape {
-  kind: 'india' | 'state';
+  kind: 'india' | 'state' | 'major' | 'minor';
 }
 export interface TripMap {
   land: Shape[];
@@ -38,6 +41,8 @@ interface Layers {
   lakes: Path2D;
   india: Path2D;
   state: Path2D;
+  major: Path2D;
+  minor: Path2D;
 }
 interface Camera {
   x: number;
@@ -65,6 +70,7 @@ interface Leg {
   points: Array<[number, number]>;
   lengths: number[];
   km: number;
+  estimated: boolean;
   scale: number;
 }
 interface City {
@@ -78,6 +84,8 @@ export interface TripStats {
   countries: number;
   places: number;
   km: number;
+  /** True while any leg's road is unknown. */
+  estimated: boolean;
 }
 export interface TripRoute {
   width: number;
@@ -103,13 +111,14 @@ export interface TripRoute {
 
 export const TRIP_STYLES: Record<
   TripStyleKey,
-  { label: string; sea: string; shallow: string; land: string; border: string; state: string; city: string }
+  { label: string; sea: string; shallow: string; land: string; border: string; state: string; city: string; road: string; highway: string }
 > = {
-  atlas: { label: 'Atlas', sea: '#86CBDD', shallow: '#AEDFE8', land: '#F8EDCF', border: '#A5774C', state: '#DFCCA2', city: '#6D5A3B' },
-  green: { label: 'Green', sea: '#3F9DBF', shallow: '#6FBDD4', land: '#CFE2A4', border: '#5F7D3A', state: '#B2CB84', city: '#3F5426' },
-  night: { label: 'Night', sea: '#0B1830', shallow: '#142A4E', land: '#2A4168', border: '#8AA3CB', state: '#3B5580', city: '#B6C7E4' },
-  rose: { label: 'Rose', sea: '#F2B3BD', shallow: '#F8CCD2', land: '#FFF5EF', border: '#B5667A', state: '#F0D5D0', city: '#8A4A5B' },
-  paper: { label: 'Paper', sea: '#DCDCD8', shallow: '#E8E8E5', land: '#FFFFFF', border: '#777777', state: '#DDDDDD', city: '#666666' },
+  classic: { label: 'Classic', sea: '#8FD3F4', shallow: '#B4E3F9', land: '#E6F2DA', border: '#8A9A86', state: '#BCCDB4', city: '#4F5F55', road: '#FFFFFF', highway: '#FFD98A' },
+  atlas: { label: 'Atlas', sea: '#86CBDD', shallow: '#AEDFE8', land: '#F8EDCF', border: '#A5774C', state: '#DFCCA2', city: '#6D5A3B', road: '#FFFAEC', highway: '#F0D49A' },
+  green: { label: 'Green', sea: '#3F9DBF', shallow: '#6FBDD4', land: '#CFE2A4', border: '#5F7D3A', state: '#B2CB84', city: '#3F5426', road: '#E3F0C4', highway: '#F2E6A0' },
+  night: { label: 'Night', sea: '#0B1830', shallow: '#142A4E', land: '#2A4168', border: '#8AA3CB', state: '#3B5580', city: '#B6C7E4', road: '#334C76', highway: '#4A6796' },
+  rose: { label: 'Rose', sea: '#F2B3BD', shallow: '#F8CCD2', land: '#FFF5EF', border: '#B5667A', state: '#F0D5D0', city: '#8A4A5B', road: '#FBE6E1', highway: '#F5CFC6' },
+  paper: { label: 'Paper', sea: '#DCDCD8', shallow: '#E8E8E5', land: '#FFFFFF', border: '#777777', state: '#DDDDDD', city: '#666666', road: '#F0F0F0', highway: '#DADADA' },
 };
 
 const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
@@ -164,20 +173,21 @@ function decode(deltas: number[], closed: boolean): Shape {
   return { full, coarse, box };
 }
 
+type LineRow = [Line['kind'], number[]];
 let mapPromise: Promise<TripMap> | null = null;
 
-/** Loads the world map and place list once; about 7 MB before compression. */
+/** Loads the world map and place list once; about 8 MB, 2.5 MB compressed. */
 export function loadTripMap(): Promise<TripMap> {
   const get = async (name: string) => {
     const res = await fetch(`${import.meta.env.BASE_URL}data/trip/${name}.json`);
     if (!res.ok) throw new Error(`Could not load ${name} (${res.status}).`);
     return res.json();
   };
-  mapPromise ??= Promise.all([get('land'), get('lakes'), get('borders'), get('places')])
-    .then(([land, lakes, borders, places]: [number[][][], number[][][], Array<['india' | 'state', number[]]>, PlaceRow[]]) => ({
+  mapPromise ??= Promise.all([get('land'), get('lakes'), get('borders'), get('roads'), get('places')])
+    .then(([land, lakes, borders, roads, places]: [number[][][], number[][][], LineRow[], LineRow[], PlaceRow[]]) => ({
       land: land.flatMap((polygon) => polygon.map((ring) => decode(ring, true))),
       lakes: lakes.flatMap((polygon) => polygon.map((ring) => decode(ring, true))),
-      lines: borders.map(([kind, line]) => ({ kind, ...decode(line, false) })),
+      lines: [...borders, ...roads].map(([kind, line]) => ({ kind, ...decode(line, false) })),
       places: buildPlaceIndex(places),
     }))
     .catch((err) => {
@@ -224,7 +234,14 @@ function clipRing(ring: Coords, box: Box): number[] {
 }
 
 function buildLayers(map: TripMap, originX: number, originY: number, box: Box | null): Layers {
-  const layers: Layers = { land: new Path2D(), lakes: new Path2D(), india: new Path2D(), state: new Path2D() };
+  const layers: Layers = {
+    land: new Path2D(),
+    lakes: new Path2D(),
+    india: new Path2D(),
+    state: new Path2D(),
+    major: new Path2D(),
+    minor: new Path2D(),
+  };
   const add = (path: Path2D, shape: Shape, closed: boolean) => {
     // Repeat the world on both sides so routes can cross the Pacific
     for (const shift of [-WORLD, 0, WORLD]) {
@@ -284,14 +301,54 @@ function legPath(from: Camera, to: Camera, mode: TripMode, index: number) {
   return { points, lengths };
 }
 
+/** A real road, resampled to even steps between the two stops. */
+function roadPath(from: Camera, to: Camera, line: Array<[number, number]>) {
+  const raw: Array<[number, number]> = [[from.x, from.y]];
+  for (const [lon, lat] of line) {
+    let x = mercatorX(lon);
+    const prev = raw[raw.length - 1][0];
+    while (x - prev > WORLD / 2) x -= WORLD;
+    while (prev - x > WORLD / 2) x += WORLD;
+    raw.push([x, mercatorY(lat)]);
+  }
+  raw.push([to.x, to.y]);
+  const along = [0];
+  for (let i = 1; i < raw.length; i++) {
+    along.push(along[i - 1] + Math.hypot(raw[i][0] - raw[i - 1][0], raw[i][1] - raw[i - 1][1]));
+  }
+  const total = along[along.length - 1];
+  const points: Array<[number, number]> = [];
+  const lengths: number[] = [];
+  let j = 1;
+  for (let k = 0; k <= PATH_STEPS; k++) {
+    const target = (total * k) / PATH_STEPS;
+    while (j < raw.length - 1 && along[j] < target) j++;
+    const p = (target - along[j - 1]) / (along[j] - along[j - 1] || 1);
+    points.push([mix(raw[j - 1][0], raw[j][0], p), mix(raw[j - 1][1], raw[j][1], p)]);
+    lengths.push(target);
+  }
+  return { points, lengths };
+}
+
+/** Road distance for land travel, great-circle distance for flights and boats. */
+function measureLeg(from: PlacedStop, to: PlacedStop) {
+  const mode = to.mode || defaultMode(from, to);
+  const straight = distanceKm(from, to);
+  if (!usesRoads(mode)) return { mode, km: straight, estimated: false, road: null };
+  const road = getRoad(from, to);
+  return road
+    ? { mode, km: road.km, estimated: false, road }
+    : { mode, km: straight * DETOUR, estimated: straight > 0, road: null };
+}
+
 export function getTripStats(stops: TripStop[]): TripStats {
   const placed = stops.filter(isPlaced);
-  let km = 0;
-  for (let i = 1; i < placed.length; i++) km += distanceKm(placed[i - 1], placed[i]);
+  const legs = placed.slice(1).map((to, i) => measureLeg(placed[i], to));
   return {
     countries: new Set(placed.map((s) => s.country).filter(Boolean)).size,
     places: new Set(placed.map((s) => `${s.name}|${s.lat.toFixed(2)}|${s.lon.toFixed(2)}`)).size,
-    km,
+    km: legs.reduce((sum, l) => sum + l.km, 0),
+    estimated: legs.some((l) => l.estimated),
   };
 }
 
@@ -300,7 +357,7 @@ export function describeStats(stats: TripStats, unit: 'km' | 'mi'): Array<[strin
   const out: Array<[string, string]> = [];
   if (stats.countries) out.push([String(stats.countries), stats.countries === 1 ? 'country' : 'countries']);
   out.push([String(stats.places), stats.places === 1 ? 'place' : 'places']);
-  if (stats.km >= 1) out.push([formatDistance(stats.km, unit).split(' ')[0], unit]);
+  if (stats.km >= 1) out.push([formatDistance(stats.km, unit, stats.estimated).split(' ')[0], unit]);
   return out;
 }
 
@@ -324,8 +381,9 @@ export function buildTripRoute(map: TripMap, stops: TripStop[], settings: TripSe
 
   const legs: Leg[] = points.slice(1).map((to, i) => {
     const from = points[i];
-    const mode = to.stop.mode || defaultMode(from.stop, to.stop);
-    return { from, to, mode, ...legPath(from, to, mode, i), km: distanceKm(from.stop, to.stop), scale: 0 };
+    const { mode, km, estimated, road } = measureLeg(from.stop, to.stop);
+    const path = road ? roadPath(from, to, road.line) : legPath(from, to, mode, i);
+    return { from, to, mode, km, estimated, ...path, scale: 0 };
   });
 
   const box: Box = [Infinity, Infinity, -Infinity, -Infinity];
@@ -374,7 +432,7 @@ export function buildTripRoute(map: TripMap, stops: TripStop[], settings: TripSe
 
   // Timing in seconds
   const v = 1 / (settings.speed || 1);
-  const dwell = Math.max(0.8, 1.1 * v);
+  const dwell = Math.max(0.65, 1.1 * v);
   const intro = settings.title.trim() ? 1.7 * v + 0.3 : 0.7 * v + 0.2;
   const firstStop = intro + 1.3 * v;
   let t = firstStop + 0.5 * v;
@@ -475,7 +533,7 @@ type Moment =
   | { phase: 'intro'; camera: Camera; stop: -1 }
   | { phase: 'zoom' | 'outro'; camera: Camera; stop: number; p: number }
   | { phase: 'stop'; camera: Camera; stop: number; since: number }
-  | { phase: 'travel'; camera: Camera; stop: number; p: number; raw: number; index: number; heading: number };
+  | { phase: 'travel'; camera: Camera; stop: number; p: number; raw: number; index: number; heading: number; x: number; y: number };
 
 function pointAlong(leg: Leg, fraction: number) {
   const target = clamp(fraction) * leg.lengths[PATH_STEPS];
@@ -484,11 +542,21 @@ function pointAlong(leg: Leg, fraction: number) {
   const a = leg.points[i - 1];
   const b = leg.points[i];
   const p = (target - leg.lengths[i - 1]) / (leg.lengths[i] - leg.lengths[i - 1] || 1);
-  const back = leg.points[Math.max(0, i - 3)];
-  const ahead = leg.points[Math.min(PATH_STEPS, i + 2)];
+  const back = leg.points[Math.max(0, i - 5)];
+  const ahead = leg.points[Math.min(PATH_STEPS, i + 4)];
+  // The camera follows an average of the path around here, so bends in the road don't shake it
+  const reach = Math.min(20, i - 1, PATH_STEPS - i);
+  let cameraX = 0;
+  let cameraY = 0;
+  for (let j = i - reach; j <= i + reach; j++) {
+    cameraX += mix(leg.points[j - 1][0], leg.points[j][0], p);
+    cameraY += mix(leg.points[j - 1][1], leg.points[j][1], p);
+  }
   return {
     x: mix(a[0], b[0], p),
     y: mix(a[1], b[1], p),
+    cameraX: cameraX / (reach * 2 + 1),
+    cameraY: cameraY / (reach * 2 + 1),
     index: i,
     heading: Math.atan2(ahead[1] - back[1], ahead[0] - back[0]),
   };
@@ -526,7 +594,7 @@ function momentAt(route: TripRoute, t: number): Moment {
       const b = Math.log(leg.to.scale);
       const pullBack = Math.max(0, (a + b) / 2 - Math.log(leg.scale * 1.05)) * Math.sin(Math.PI * raw) ** 1.2;
       const scale = Math.exp(mix(a, b, smooth(raw)) - pullBack);
-      return { phase: 'travel', p, raw, index: at.index, heading: at.heading, stop: i, camera: { x: at.x, y: at.y, scale } };
+      return { phase: 'travel', p, raw, index: at.index, heading: at.heading, stop: i, x: at.x, y: at.y, camera: { x: at.cameraX, y: at.cameraY, scale } };
     }
   }
   const arrived = legs.length ? legTimes[legs.length - 1][1] : route.firstStop;
@@ -589,7 +657,7 @@ function drawVehicle(c: Ctx, mode: TripMode, p: number) {
     case 'car':
       wheels([-30, 14], 18, 27);
       roundRect(c, -46, -23, 92, 46, 16);
-      body('#FFC917', true);
+      body('#E4322B', true);
       roundRect(c, 8, -17, 14, 34, 5);
       body('#26343A');
       roundRect(c, -34, -15, 10, 30, 4);
@@ -728,7 +796,7 @@ export interface TripLook {
 /** Draws the video at `t` seconds, filling the canvas. */
 export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t: number) {
   const { settings, routeColor } = look;
-  const style = TRIP_STYLES[settings.style] ?? TRIP_STYLES.atlas;
+  const style = TRIP_STYLES[settings.style] ?? TRIP_STYLES.classic;
   const { width: canvasW, height: canvasH } = c.canvas;
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.globalAlpha = 1;
@@ -764,6 +832,17 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
   }
   c.fillStyle = style.shallow;
   c.fill(layers.lakes, 'evenodd');
+  const roadAlpha = clamp((Math.log(camera.scale) - Math.log(1 / COARSE)) / 0.9);
+  if (roadAlpha > 0) {
+    c.globalAlpha = roadAlpha;
+    c.strokeStyle = style.road;
+    c.lineWidth = px(3.5);
+    c.stroke(layers.minor);
+    c.strokeStyle = style.highway;
+    c.lineWidth = px(5);
+    c.stroke(layers.major);
+    c.globalAlpha = 1;
+  }
   if (settings.showBorders) {
     c.strokeStyle = style.border;
     c.lineWidth = px(3);
@@ -807,7 +886,7 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
       if (j) c.lineTo(X(x), Y(y));
       else c.moveTo(X(x), Y(y));
     }
-    if (current) c.lineTo(X(camera.x), Y(camera.y));
+    if (current && travelling) c.lineTo(X(m.x), Y(m.y));
     c.strokeStyle = style.land;
     c.lineWidth = 17;
     c.globalAlpha = 0.75;
@@ -877,9 +956,9 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
   if (travelling) {
     const { mode } = legs[m.stop];
     const lift = Math.sin(Math.PI * m.p);
-    const size = (mode === 'flight' ? 1.15 + 0.35 * lift : 1.05) * clamp(Math.min(m.raw, 1 - m.raw) * 14 + 0.35);
+    const size = (mode === 'flight' ? 1.4 + 0.45 * lift : 1.3) * clamp(Math.min(m.raw, 1 - m.raw) * 14 + 0.35);
     c.save();
-    c.translate(w / 2, h / 2);
+    c.translate(X(m.x), Y(m.y));
     if (mode === 'flight') {
       c.save();
       c.translate(20 * lift, 34 * lift);
@@ -920,7 +999,7 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
     c.lineWidth = 14;
     c.strokeStyle = style.land;
     c.fillStyle = settings.style === 'night' ? '#FFFFFF' : INK;
-    const text = formatDistance(leg.km, settings.unit);
+    const text = formatDistance(leg.km, settings.unit, leg.estimated);
     c.strokeText(text, 0, 1);
     c.fillText(text, 0, 1);
     c.restore();
