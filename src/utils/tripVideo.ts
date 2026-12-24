@@ -1,0 +1,138 @@
+import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
+
+const FPS = 30;
+const BITRATE = 12_000_000;
+
+export interface TripVideoOptions {
+  width: number;
+  height: number;
+  /** Length in seconds. */
+  duration: number;
+  draw: (ctx: CanvasRenderingContext2D, seconds: number) => void;
+  onProgress: (ratio: number) => void;
+  signal: AbortSignal;
+}
+
+function makeCanvas(width: number, height: number) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return { canvas, ctx: canvas.getContext('2d')! };
+}
+
+const pause = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Frame-exact MP4, usually faster than real time. Resolves null where H.264 encoding is missing. */
+async function encodeMp4(o: TripVideoOptions): Promise<Blob | null> {
+  if (!('VideoEncoder' in window)) return null;
+  let config: VideoEncoderConfig | null = null;
+  for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.42e028']) {
+    const candidate: VideoEncoderConfig = {
+      codec,
+      width: o.width,
+      height: o.height,
+      bitrate: BITRATE,
+      framerate: FPS,
+      avc: { format: 'avc' },
+    };
+    try {
+      if ((await VideoEncoder.isConfigSupported(candidate)).supported) {
+        config = candidate;
+        break;
+      }
+    } catch {
+      // Try the next profile
+    }
+  }
+  if (!config) return null;
+
+  const target = new ArrayBufferTarget();
+  const muxer = new Muxer({
+    target,
+    video: { codec: 'avc', width: o.width, height: o.height, frameRate: FPS },
+    fastStart: 'in-memory',
+  });
+  let failure: Error | null = null;
+  const encoder = new VideoEncoder({
+    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    error: (e) => {
+      failure = e;
+    },
+  });
+  encoder.configure(config);
+
+  const { canvas, ctx } = makeCanvas(o.width, o.height);
+  const frames = Math.round(o.duration * FPS);
+  try {
+    for (let i = 0; i < frames; i++) {
+      o.signal.throwIfAborted();
+      if (failure) throw failure;
+      o.draw(ctx, i / FPS);
+      const frame = new VideoFrame(canvas, {
+        timestamp: Math.round((i * 1e6) / FPS),
+        duration: Math.round(1e6 / FPS),
+      });
+      encoder.encode(frame, { keyFrame: i % 60 === 0 });
+      frame.close();
+      while (encoder.encodeQueueSize > 6 && !failure) await pause(4);
+      if (i % 4 === 0) {
+        o.onProgress(i / frames);
+        await pause();
+      }
+    }
+    await encoder.flush();
+    if (failure) throw failure;
+    muxer.finalize();
+  } finally {
+    if (encoder.state !== 'closed') encoder.close();
+  }
+  return new Blob([target.buffer], { type: 'video/mp4' });
+}
+
+/** Fallback for older browsers: films the canvas in real time. */
+async function recordCanvas(o: TripVideoOptions): Promise<Blob | null> {
+  if (!('MediaRecorder' in window)) return null;
+  const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((t) =>
+    MediaRecorder.isTypeSupported(t)
+  );
+  if (!type) return null;
+
+  const { canvas, ctx } = makeCanvas(o.width, o.height);
+  o.draw(ctx, 0);
+  const recorder = new MediaRecorder(canvas.captureStream(FPS), {
+    mimeType: type,
+    videoBitsPerSecond: BITRATE,
+  });
+  const parts: Blob[] = [];
+  recorder.ondataavailable = (e) => parts.push(e.data);
+  const stopped = new Promise((resolve) => {
+    recorder.onstop = resolve;
+  });
+  recorder.start();
+  const startedAt = performance.now();
+  await new Promise<void>((resolve) => {
+    const step = () => {
+      const t = (performance.now() - startedAt) / 1000;
+      if (o.signal.aborted || t >= o.duration) return resolve();
+      o.draw(ctx, t);
+      o.onProgress(t / o.duration);
+      requestAnimationFrame(step);
+    };
+    step();
+  });
+  recorder.stop();
+  await stopped;
+  o.signal.throwIfAborted();
+  return new Blob(parts, { type: type.split(';')[0] });
+}
+
+export async function renderTripVideo(options: TripVideoOptions): Promise<Blob | null> {
+  try {
+    const mp4 = await encodeMp4(options);
+    if (mp4) return mp4;
+  } catch (err) {
+    if (options.signal.aborted) throw err;
+    console.error('MP4 encoding failed, recording instead', err);
+  }
+  return recordCanvas(options);
+}

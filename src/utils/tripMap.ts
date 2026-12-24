@@ -1,0 +1,934 @@
+import type { PlacedStop, TripMode, TripSettings, TripStop, TripStyleKey } from '../types/trip';
+import { TRIP_SHAPES } from '../types/trip';
+import type { PlaceIndex, PlaceRow } from './tripPlaces';
+import { buildPlaceIndex, defaultMode, distanceKm, formatDistance, isPlaced } from './tripPlaces';
+
+/*
+ * Everything on the map lives in Web Mercator units: the world is WORLD wide, y grows downwards.
+ * A camera is a centre plus a scale in design pixels per unit. Frames are laid out in design
+ * pixels (1080 on the short side) and scaled to whatever canvas they are drawn on.
+ */
+const WORLD = 1e6;
+const TAU = Math.PI * 2;
+/** Point spacing of the simplified outlines used when zoomed far out. */
+const COARSE = 70;
+const PATH_STEPS = 160;
+const TEXT_FONT = '"Plus Jakarta Sans", system-ui, sans-serif';
+const DISPLAY_FONT = '"Bricolage Grotesque", system-ui, sans-serif';
+const INK = '#111915';
+
+type Box = [number, number, number, number];
+type Coords = ArrayLike<number>;
+interface Shape {
+  full: Coords;
+  coarse: Coords;
+  box: Box;
+}
+interface Line extends Shape {
+  kind: 'india' | 'state';
+}
+export interface TripMap {
+  land: Shape[];
+  lakes: Shape[];
+  lines: Line[];
+  places: PlaceIndex;
+}
+interface Layers {
+  land: Path2D;
+  lakes: Path2D;
+  india: Path2D;
+  state: Path2D;
+}
+interface Camera {
+  x: number;
+  y: number;
+  scale: number;
+}
+interface Label {
+  x: number;
+  y: number;
+  name: string;
+  /** Index of the first stop at this place. */
+  first: number;
+  width: number;
+  side: 'right' | 'left' | 'top' | 'bottom';
+  fitsOverview: boolean;
+}
+interface RoutePoint extends Camera {
+  stop: PlacedStop;
+  label: Label;
+}
+interface Leg {
+  from: RoutePoint;
+  to: RoutePoint;
+  mode: TripMode;
+  points: Array<[number, number]>;
+  lengths: number[];
+  km: number;
+  scale: number;
+}
+interface City {
+  x: number;
+  y: number;
+  name: string;
+  /** Scale from which the name has room. */
+  minScale: number;
+}
+export interface TripStats {
+  countries: number;
+  places: number;
+  km: number;
+}
+export interface TripRoute {
+  width: number;
+  height: number;
+  points: RoutePoint[];
+  legs: Leg[];
+  labels: Label[];
+  cities: City[];
+  overview: Camera;
+  originX: number;
+  originY: number;
+  coarse: Layers;
+  fine: Layers;
+  stats: TripStats;
+  intro: number;
+  firstStop: number;
+  dwell: number;
+  legTimes: Array<[number, number]>;
+  outro: number;
+  outroEnd: number;
+  duration: number;
+}
+
+export const TRIP_STYLES: Record<
+  TripStyleKey,
+  { label: string; sea: string; shallow: string; land: string; border: string; state: string; city: string }
+> = {
+  atlas: { label: 'Atlas', sea: '#86CBDD', shallow: '#AEDFE8', land: '#F8EDCF', border: '#A5774C', state: '#DFCCA2', city: '#6D5A3B' },
+  green: { label: 'Green', sea: '#3F9DBF', shallow: '#6FBDD4', land: '#CFE2A4', border: '#5F7D3A', state: '#B2CB84', city: '#3F5426' },
+  night: { label: 'Night', sea: '#0B1830', shallow: '#142A4E', land: '#2A4168', border: '#8AA3CB', state: '#3B5580', city: '#B6C7E4' },
+  rose: { label: 'Rose', sea: '#F2B3BD', shallow: '#F8CCD2', land: '#FFF5EF', border: '#B5667A', state: '#F0D5D0', city: '#8A4A5B' },
+  paper: { label: 'Paper', sea: '#DCDCD8', shallow: '#E8E8E5', land: '#FFFFFF', border: '#777777', state: '#DDDDDD', city: '#666666' },
+};
+
+const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+const mix = (a: number, b: number, p: number) => a + (b - a) * p;
+const easeInOut = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
+const smooth = (p: number) => p * p * (3 - 2 * p);
+
+const mercatorX = (lon: number) => ((lon + 180) / 360) * WORLD;
+const mercatorY = (lat: number) => {
+  const a = (clamp(lat, -85, 85) * Math.PI) / 180;
+  return (0.5 - Math.log(Math.tan(Math.PI / 4 + a / 2)) / TAU) * WORLD;
+};
+
+// ---------------------------------------------------------------------------
+// Loading
+// ---------------------------------------------------------------------------
+
+/** Files hold rounded Mercator units as [x, y, dx, dy, dx, dy, …]. */
+function decode(deltas: number[], closed: boolean): Shape {
+  let full = new Float64Array(deltas.length);
+  let x = 0;
+  let y = 0;
+  let shift = 0;
+  for (let i = 0; i < deltas.length; i += 2) {
+    x += deltas[i];
+    y += deltas[i + 1];
+    // Outlines that cross the date line jump a whole world: carry on past the edge instead
+    if (i && Math.abs(x + shift - full[i - 2]) > WORLD / 2) {
+      shift -= Math.sign(x + shift - full[i - 2]) * WORLD;
+    }
+    full[i] = x + shift;
+    full[i + 1] = y;
+  }
+  const n = full.length;
+  if (closed && Math.abs(full[n - 2] - full[0]) > WORLD / 2) {
+    // Antarctica circles the pole, so close it along the bottom edge
+    const floor = mercatorY(-85);
+    full = Float64Array.from([...full, full[n - 2], floor, full[0], floor]);
+  }
+
+  const coarse = [full[0], full[1]];
+  const box: Box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < full.length; i += 2) {
+    box[0] = Math.min(box[0], full[i]);
+    box[1] = Math.min(box[1], full[i + 1]);
+    box[2] = Math.max(box[2], full[i]);
+    box[3] = Math.max(box[3], full[i + 1]);
+    const k = coarse.length;
+    const moved = Math.abs(full[i] - coarse[k - 2]) + Math.abs(full[i + 1] - coarse[k - 1]);
+    if (moved >= COARSE || i === full.length - 2) coarse.push(full[i], full[i + 1]);
+  }
+  return { full, coarse, box };
+}
+
+let mapPromise: Promise<TripMap> | null = null;
+
+/** Loads the world map and place list once; about 7 MB before compression. */
+export function loadTripMap(): Promise<TripMap> {
+  const get = async (name: string) => {
+    const res = await fetch(`${import.meta.env.BASE_URL}data/trip/${name}.json`);
+    if (!res.ok) throw new Error(`Could not load ${name} (${res.status}).`);
+    return res.json();
+  };
+  mapPromise ??= Promise.all([get('land'), get('lakes'), get('borders'), get('places')])
+    .then(([land, lakes, borders, places]: [number[][][], number[][][], Array<['india' | 'state', number[]]>, PlaceRow[]]) => ({
+      land: land.flatMap((polygon) => polygon.map((ring) => decode(ring, true))),
+      lakes: lakes.flatMap((polygon) => polygon.map((ring) => decode(ring, true))),
+      lines: borders.map(([kind, line]) => ({ kind, ...decode(line, false) })),
+      places: buildPlaceIndex(places),
+    }))
+    .catch((err) => {
+      mapPromise = null;
+      throw err;
+    });
+  return mapPromise;
+}
+
+// ---------------------------------------------------------------------------
+// Map outlines as canvas paths, relative to the route's first stop for precision
+// ---------------------------------------------------------------------------
+
+/** Sutherland–Hodgman, so a short trip doesn't draw all of Eurasia at full detail. */
+function clipRing(ring: Coords, box: Box): number[] {
+  let points = Array.from(ring);
+  for (let edge = 0; edge < 4 && points.length; edge++) {
+    const vertical = edge % 2 === 1;
+    const limit = box[edge];
+    const inside = (x: number, y: number) => {
+      const v = vertical ? y : x;
+      return edge > 1 ? v <= limit : v >= limit;
+    };
+    const out: number[] = [];
+    let px = points[points.length - 2];
+    let py = points[points.length - 1];
+    let wasInside = inside(px, py);
+    for (let i = 0; i < points.length; i += 2) {
+      const x = points[i];
+      const y = points[i + 1];
+      const isInside = inside(x, y);
+      if (isInside !== wasInside) {
+        const t = vertical ? (limit - py) / (y - py) : (limit - px) / (x - px);
+        out.push(px + (x - px) * t, py + (y - py) * t);
+      }
+      if (isInside) out.push(x, y);
+      px = x;
+      py = y;
+      wasInside = isInside;
+    }
+    points = out;
+  }
+  return points;
+}
+
+function buildLayers(map: TripMap, originX: number, originY: number, box: Box | null): Layers {
+  const layers: Layers = { land: new Path2D(), lakes: new Path2D(), india: new Path2D(), state: new Path2D() };
+  const add = (path: Path2D, shape: Shape, closed: boolean) => {
+    // Repeat the world on both sides so routes can cross the Pacific
+    for (const shift of [-WORLD, 0, WORLD]) {
+      const [x0, y0, x1, y1] = shape.box;
+      if (box && (x0 + shift > box[2] || x1 + shift < box[0] || y0 > box[3] || y1 < box[1])) continue;
+      let pts = box ? shape.full : shape.coarse;
+      if (box && closed && pts.length > 400) pts = clipRing(pts, [box[0] - shift, box[1], box[2] - shift, box[3]]);
+      if (pts.length < 4) continue;
+      path.moveTo(pts[0] + shift - originX, pts[1] - originY);
+      for (let i = 2; i < pts.length; i += 2) path.lineTo(pts[i] + shift - originX, pts[i + 1] - originY);
+      if (closed) path.closePath();
+    }
+  };
+  const visible = (s: Shape) => box !== null || s.box[2] - s.box[0] > COARSE * 2;
+  map.land.filter(visible).forEach((s) => add(layers.land, s, true));
+  map.lakes.filter(visible).forEach((s) => add(layers.lakes, s, true));
+  for (const line of map.lines) if (box || line.kind === 'india') add(layers[line.kind], line, false);
+  return layers;
+}
+
+let coarseCache: { map: TripMap; key: string; layers: Layers } | null = null;
+function coarseLayers(map: TripMap, x: number, y: number): Layers {
+  const key = `${x},${y}`;
+  if (coarseCache?.map !== map || coarseCache.key !== key) {
+    coarseCache = { map, key, layers: buildLayers(map, x, y, null) };
+  }
+  return coarseCache.layers;
+}
+
+// ---------------------------------------------------------------------------
+// Route
+// ---------------------------------------------------------------------------
+
+/** Flights and boats arc; road and rail wander a little so they don't look ruled. */
+function legPath(from: Camera, to: Camera, mode: TripMode, index: number) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const d = Math.hypot(dx, dy) || 1;
+  let nx = -dy / d;
+  let ny = dx / d;
+  if (ny > 0) {
+    nx = -nx;
+    ny = -ny;
+  }
+  const arc = mode === 'flight' ? 0.2 : mode === 'boat' ? 0.13 : 0;
+  const wander = arc ? 0 : mode === 'train' || mode === 'bus' ? 0.03 : 0.045;
+  const sign = index % 2 ? 1 : -1;
+  const points: Array<[number, number]> = [];
+  const lengths = [0];
+  for (let k = 0; k <= PATH_STEPS; k++) {
+    const t = k / PATH_STEPS;
+    const wave = (Math.sin(t * Math.PI * 3) * 0.8 + Math.sin(t * Math.PI * 5) * 0.35) * Math.sin(Math.PI * t);
+    const off = d * (arc * 4 * t * (1 - t) + wander * sign * wave);
+    points.push([from.x + dx * t + nx * off, from.y + dy * t + ny * off]);
+    if (k) lengths.push(lengths[k - 1] + Math.hypot(points[k][0] - points[k - 1][0], points[k][1] - points[k - 1][1]));
+  }
+  return { points, lengths };
+}
+
+export function getTripStats(stops: TripStop[]): TripStats {
+  const placed = stops.filter(isPlaced);
+  let km = 0;
+  for (let i = 1; i < placed.length; i++) km += distanceKm(placed[i - 1], placed[i]);
+  return {
+    countries: new Set(placed.map((s) => s.country).filter(Boolean)).size,
+    places: new Set(placed.map((s) => `${s.name}|${s.lat.toFixed(2)}|${s.lon.toFixed(2)}`)).size,
+    km,
+  };
+}
+
+/** Value and label pairs, e.g. [["1", "country"], ["6", "places"], ["1,777", "km"]]. */
+export function describeStats(stats: TripStats, unit: 'km' | 'mi'): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  if (stats.countries) out.push([String(stats.countries), stats.countries === 1 ? 'country' : 'countries']);
+  out.push([String(stats.places), stats.places === 1 ? 'place' : 'places']);
+  if (stats.km >= 1) out.push([formatDistance(stats.km, unit).split(' ')[0], unit]);
+  return out;
+}
+
+export function buildTripRoute(map: TripMap, stops: TripStop[], settings: TripSettings): TripRoute | null {
+  const placed = stops.filter(isPlaced);
+  if (!placed.length) return null;
+  const { width, height } = TRIP_SHAPES[settings.shape];
+  const short = Math.min(width, height);
+
+  // Positions, taking the short way round the world
+  const points: RoutePoint[] = [];
+  placed.forEach((stop, i) => {
+    let x = mercatorX(stop.lon);
+    if (i) {
+      const prev = points[i - 1].x;
+      while (x - prev > WORLD / 2) x -= WORLD;
+      while (prev - x > WORLD / 2) x += WORLD;
+    }
+    points.push({ stop, x, y: mercatorY(stop.lat), scale: 0, label: null as unknown as Label });
+  });
+
+  const legs: Leg[] = points.slice(1).map((to, i) => {
+    const from = points[i];
+    const mode = to.stop.mode || defaultMode(from.stop, to.stop);
+    return { from, to, mode, ...legPath(from, to, mode, i), km: distanceKm(from.stop, to.stop), scale: 0 };
+  });
+
+  const box: Box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of [...points.map((p) => [p.x, p.y]), ...legs.flatMap((l) => l.points)]) {
+    box[0] = Math.min(box[0], x);
+    box[1] = Math.min(box[1], y);
+    box[2] = Math.max(box[2], x);
+    box[3] = Math.max(box[3], y);
+  }
+
+  // Camera scales. Padding (left, top, right, bottom) leaves room for the stats card at the end.
+  const maxScale = short / 2600;
+  const minScale = (short / WORLD) / 1.9;
+  const tall = height > width;
+  const padTop = tall ? (height > 1500 ? 0.27 : 0.3) : width === height ? 0.34 : 0.32;
+  const padBottom = tall && height > 1500 ? 0.2 : 0.13;
+  const padSide = tall || width === height ? 0.15 : 0.14;
+  const overScale = clamp(
+    Math.min(
+      (width * (1 - padSide * 2)) / Math.max(1, box[2] - box[0]),
+      (height * (1 - padTop - padBottom)) / Math.max(1, box[3] - box[1])
+    ),
+    minScale,
+    maxScale * 0.7
+  );
+  const overview: Camera = {
+    scale: overScale,
+    x: (box[0] + box[2]) / 2,
+    y: (box[1] + box[3]) / 2 + (((padBottom - padTop) / 2) * height) / overScale,
+  };
+  for (const l of legs) {
+    l.scale = clamp(
+      Math.min(
+        (width * 0.62) / Math.max(1, Math.abs(l.to.x - l.from.x)),
+        (height * 0.4) / Math.max(1, Math.abs(l.to.y - l.from.y))
+      ),
+      minScale,
+      maxScale * 0.8
+    );
+  }
+  points.forEach((p, i) => {
+    const near = [legs[i - 1], legs[i]].filter(Boolean).map((l) => l.scale);
+    p.scale = clamp(near.length ? Math.max(...near) * 1.25 : maxScale * 0.3, overScale, maxScale);
+    if (near.length > 1) p.scale = Math.min(p.scale, Math.min(...near) * 5);
+  });
+
+  // Timing in seconds
+  const v = 1 / (settings.speed || 1);
+  const dwell = Math.max(0.8, 1.1 * v);
+  const intro = settings.title.trim() ? 1.7 * v + 0.3 : 0.7 * v + 0.2;
+  const firstStop = intro + 1.3 * v;
+  let t = firstStop + 0.5 * v;
+  const legTimes = legs.map((l): [number, number] => {
+    const start = t;
+    const end = start + clamp(1.5 + Math.log10(1 + l.km / 60) * 1.15, 1.5, 3.6) * v;
+    t = end + dwell;
+    return [start, end];
+  });
+  const outro = t;
+  const outroEnd = outro + 1.5 * v;
+
+  // One name per place, on whichever side is free in the final view
+  const labels: Label[] = [];
+  const ctx = document.createElement('canvas').getContext('2d')!;
+  ctx.font = `700 40px ${TEXT_FONT}`;
+  points.forEach((p, i) => {
+    let label = labels.find(
+      (l) => l.name === p.stop.name && Math.abs((l.x - p.x) % WORLD) < 20 && Math.abs(l.y - p.y) < 20
+    );
+    if (!label) {
+      label = {
+        x: p.x, y: p.y, name: p.stop.name, first: i,
+        width: ctx.measureText(p.stop.name).width + 36, side: 'right', fitsOverview: true,
+      };
+      labels.push(label);
+    }
+    p.label = label;
+  });
+  const screen = (l: Label) => ({
+    x: (l.x - overview.x) * overScale + width / 2,
+    y: (l.y - overview.y) * overScale + height / 2,
+  });
+  const taken: Array<{ owner: Label | null; box: Box }> = labels.map((l) => {
+    const { x, y } = screen(l);
+    return { owner: l, box: [x - 16, y - 16, x + 16, y + 16] };
+  });
+  taken.push({ owner: null, box: [0, 0, width, height * (padTop - 0.05)] });
+  for (const l of labels) {
+    const { x, y } = screen(l);
+    let best: { cost: number; side: Label['side']; box: Box } | null = null;
+    for (const side of ['right', 'left', 'top', 'bottom'] as const) {
+      const [dx, dy] = labelOffset(side, l.width);
+      const b: Box = [x + dx, y + dy, x + dx + l.width, y + dy + LABEL_HEIGHT];
+      let cost = b[0] < 20 || b[2] > width - 20 ? 1.5 : 0;
+      for (const o of taken) {
+        if (o.owner !== l && o.box[0] < b[2] && o.box[2] > b[0] && o.box[1] < b[3] && o.box[3] > b[1]) cost++;
+      }
+      if (!best || cost < best.cost) best = { cost, side, box: b };
+    }
+    l.side = best!.side;
+    l.fitsOverview = best!.cost < 1;
+    if (l.fitsOverview) taken.push({ owner: null, box: best!.box });
+  }
+
+  const originX = points[0].x;
+  const originY = points[0].y;
+  const margin = COARSE * Math.max(width, height) * 1.1;
+  return {
+    width, height, points, legs, labels, overview, originX, originY,
+    cities: nearbyCities(map.places.rows, labels, box),
+    coarse: coarseLayers(map, originX, originY),
+    fine: buildLayers(map, originX, originY, [box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin]),
+    stats: getTripStats(stops),
+    intro, firstStop, dwell, legTimes, outro, outroEnd,
+    duration: outroEnd + 2.6,
+  };
+}
+
+/** Context cities, each with the scale at which its name stops crowding bigger neighbours. */
+function nearbyCities(rows: PlaceRow[], labels: Label[], box: Box): City[] {
+  const reach = 45000;
+  const cities: City[] = [];
+  for (const [name, , area, , lat, lon, weight] of rows) {
+    if (cities.length >= 420) break;
+    // Weight 600000 marks hand-added sights, which aren't cities
+    if (area === 'region' || area === 'country' || weight === 600000 || weight < 15000) continue;
+    const y = mercatorY(lat);
+    if (y < box[1] - reach || y > box[3] + reach) continue;
+    const x = [0, -WORLD, WORLD].map((s) => mercatorX(lon) + s).find((v) => v > box[0] - reach && v < box[2] + reach);
+    if (x !== undefined) cities.push({ x, y, name, minScale: 0 });
+  }
+  cities.forEach((c, i) => {
+    let toStop = Infinity;
+    let toCity = Infinity;
+    for (const l of labels) toStop = Math.min(toStop, Math.hypot(c.x - l.x, (c.y - l.y) * 1.4));
+    for (let j = 0; j < i; j++) toCity = Math.min(toCity, Math.hypot(c.x - cities[j].x, (c.y - cities[j].y) * 1.9));
+    c.minScale = Math.max(190 / toStop, 215 / toCity, 0.004);
+  });
+  return cities;
+}
+
+// ---------------------------------------------------------------------------
+// Where everything is at a given second
+// ---------------------------------------------------------------------------
+
+type Moment =
+  | { phase: 'intro'; camera: Camera; stop: -1 }
+  | { phase: 'zoom' | 'outro'; camera: Camera; stop: number; p: number }
+  | { phase: 'stop'; camera: Camera; stop: number; since: number }
+  | { phase: 'travel'; camera: Camera; stop: number; p: number; raw: number; index: number; heading: number };
+
+function pointAlong(leg: Leg, fraction: number) {
+  const target = clamp(fraction) * leg.lengths[PATH_STEPS];
+  let i = 1;
+  while (i < PATH_STEPS && leg.lengths[i] < target) i++;
+  const a = leg.points[i - 1];
+  const b = leg.points[i];
+  const p = (target - leg.lengths[i - 1]) / (leg.lengths[i] - leg.lengths[i - 1] || 1);
+  const back = leg.points[Math.max(0, i - 3)];
+  const ahead = leg.points[Math.min(PATH_STEPS, i + 2)];
+  return {
+    x: mix(a[0], b[0], p),
+    y: mix(a[1], b[1], p),
+    index: i,
+    heading: Math.atan2(ahead[1] - back[1], ahead[0] - back[0]),
+  };
+}
+
+/** Zooms so that the target stays steady on screen instead of swinging past. */
+function glide(a: Camera, b: Camera, p: number): Camera {
+  const scale = Math.exp(mix(Math.log(a.scale), Math.log(b.scale), p));
+  const k = Math.abs(a.scale / b.scale - 1) < 0.02 ? p : (1 / scale - 1 / a.scale) / (1 / b.scale - 1 / a.scale);
+  return { scale, x: mix(a.x, b.x, k), y: mix(a.y, b.y, k) };
+}
+
+function momentAt(route: TripRoute, t: number): Moment {
+  const { points, legs, overview, legTimes } = route;
+  const lastStop = points.length - 1;
+  const drift = (p: number): Camera => ({ ...overview, scale: overview.scale * (1 + 0.03 * p) });
+  if (t < route.intro) return { phase: 'intro', camera: drift(t / route.intro), stop: -1 };
+  if (t < route.firstStop) {
+    const p = easeInOut((t - route.intro) / (route.firstStop - route.intro));
+    return { phase: 'zoom', p, camera: glide(drift(1), points[0], p), stop: 0 };
+  }
+  if (t >= route.outro) {
+    const p = easeInOut(clamp((t - route.outro) / (route.outroEnd - route.outro)));
+    return { phase: 'outro', p, camera: glide(points[lastStop], overview, p), stop: lastStop };
+  }
+  for (let i = 0; i < legs.length; i++) {
+    const [start, end] = legTimes[i];
+    if (t < start) return { phase: 'stop', camera: points[i], stop: i, since: t - (i ? legTimes[i - 1][1] : route.firstStop) };
+    if (t < end) {
+      const leg = legs[i];
+      const raw = (t - start) / (end - start);
+      const p = smooth(smooth(raw) * 0.6 + raw * 0.4);
+      const at = pointAlong(leg, p);
+      const a = Math.log(leg.from.scale);
+      const b = Math.log(leg.to.scale);
+      const pullBack = Math.max(0, (a + b) / 2 - Math.log(leg.scale * 1.05)) * Math.sin(Math.PI * raw) ** 1.2;
+      const scale = Math.exp(mix(a, b, smooth(raw)) - pullBack);
+      return { phase: 'travel', p, raw, index: at.index, heading: at.heading, stop: i, camera: { x: at.x, y: at.y, scale } };
+    }
+  }
+  const arrived = legs.length ? legTimes[legs.length - 1][1] : route.firstStop;
+  return { phase: 'stop', camera: points[lastStop], stop: lastStop, since: t - arrived };
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+type Ctx = CanvasRenderingContext2D;
+const LABEL_HEIGHT = 62;
+
+function labelOffset(side: Label['side'], width: number): [number, number] {
+  if (side === 'right') return [26, -LABEL_HEIGHT / 2];
+  if (side === 'left') return [-26 - width, -LABEL_HEIGHT / 2];
+  if (side === 'top') return [-width / 2, -26 - LABEL_HEIGHT];
+  return [-width / 2, 26];
+}
+
+function roundRect(c: Ctx, x: number, y: number, w: number, h: number, r: number) {
+  c.beginPath();
+  c.roundRect(x, y, w, h, r);
+}
+
+/** Top-down vehicle pointing right, centred on the origin. */
+function drawVehicle(c: Ctx, mode: TripMode, p: number) {
+  const body = (fill: string, outline = false) => {
+    c.fillStyle = fill;
+    c.fill();
+    if (outline) {
+      c.strokeStyle = INK;
+      c.lineWidth = 5;
+      c.lineJoin = 'round';
+      c.stroke();
+    }
+  };
+  const polygon = (pts: number[][]) => {
+    c.beginPath();
+    pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
+  };
+  const wheels = (xs: number[], w: number, y: number) => {
+    c.fillStyle = INK;
+    for (const x of xs) {
+      c.fillRect(x, -y, w, 8);
+      c.fillRect(x, y - 8, w, 8);
+    }
+  };
+
+  switch (mode) {
+    case 'flight': {
+      const half = [[32, -10], [16, -10], [-14, -56], [-28, -56], [-13, -10], [-36, -9], [-48, -25], [-57, -25]];
+      polygon([...half, [-51, 0], ...half.map(([x, y]) => [x, -y]).reverse()]);
+      c.quadraticCurveTo(50, 10, 58, 0);
+      c.quadraticCurveTo(50, -10, 32, -10);
+      c.closePath();
+      body('#FFFFFF', true);
+      break;
+    }
+    case 'car':
+      wheels([-30, 14], 18, 27);
+      roundRect(c, -46, -23, 92, 46, 16);
+      body('#FFC917', true);
+      roundRect(c, 8, -17, 14, 34, 5);
+      body('#26343A');
+      roundRect(c, -34, -15, 10, 30, 4);
+      body('#26343A');
+      break;
+    case 'bus':
+      wheels([-46, 26], 20, 28);
+      roundRect(c, -66, -24, 132, 48, 10);
+      body('#F47B20', true);
+      roundRect(c, 46, -18, 12, 36, 4);
+      body('#26343A');
+      for (const x of [-50, -20, 10]) {
+        roundRect(c, x, -12, 22, 24, 4);
+        body('#FFFFFF');
+      }
+      break;
+    case 'train':
+      for (const x of [-98, -36]) {
+        roundRect(c, x, -17, 58, 34, 5);
+        body('#1C5FA8', true);
+        c.fillStyle = '#FFFFFF';
+        c.fillRect(x + 8, -4, 42, 8);
+      }
+      polygon([[26, -17], [58, -17]]);
+      c.quadraticCurveTo(86, -14, 86, 0);
+      c.quadraticCurveTo(86, 14, 58, 17);
+      c.lineTo(26, 17);
+      c.closePath();
+      body('#E4322B', true);
+      roundRect(c, 56, -10, 10, 20, 3);
+      body(INK);
+      break;
+    case 'boat':
+      c.beginPath();
+      c.moveTo(60, 0);
+      c.quadraticCurveTo(28, -28, -44, -22);
+      c.lineTo(-44, 22);
+      c.quadraticCurveTo(28, 28, 60, 0);
+      c.closePath();
+      body('#FFFFFF', true);
+      roundRect(c, -30, -12, 42, 24, 5);
+      body('#C8662B', true);
+      break;
+    case 'bike':
+      roundRect(c, 24, -5, 24, 10, 5);
+      body(INK);
+      roundRect(c, -48, -6, 26, 12, 5);
+      body(INK);
+      roundRect(c, -30, -10, 58, 20, 10);
+      body('#E4322B', true);
+      polygon([[20, -26], [26, 0], [20, 26]]);
+      c.lineWidth = 7;
+      c.lineCap = 'round';
+      c.stroke();
+      c.beginPath();
+      c.arc(-4, 0, 15, 0, TAU);
+      body('#FFFFFF', true);
+      break;
+    case 'walk': {
+      const stride = Math.sin(p * 70) * 12;
+      for (const side of [-1, 1]) {
+        c.beginPath();
+        c.ellipse(6 + side * stride, side * 15, 20, 10, 0, 0, TAU);
+        body('#FFFFFF', true);
+        c.beginPath();
+        c.ellipse(-22 + side * stride, side * 14, 9, 8, 0, 0, TAU);
+        body('#FFFFFF', true);
+      }
+    }
+  }
+}
+
+/** Closing card: countries, places and distance, in the same sunset colours as the share card. */
+function drawCard(c: Ctx, w: number, h: number, title: string, columns: Array<[string, string]>, alpha: number) {
+  const numberFont = `800 84px ${DISPLAY_FONT}`;
+  const labelFont = `600 34px ${TEXT_FONT}`;
+  const titleFont = `800 60px ${DISPLAY_FONT}`;
+  const widths = columns.map(([value, label]) => {
+    c.font = numberFont;
+    const a = c.measureText(value).width;
+    c.font = labelFont;
+    return Math.max(a, c.measureText(label).width) + 80;
+  });
+  c.font = titleFont;
+  const titleWidth = title ? Math.min(c.measureText(title).width, w * 0.8) : 0;
+  const rowWidth = widths.reduce((a, b) => a + b, 0);
+  const cardW = Math.max(rowWidth, titleWidth + 100);
+  const cardH = (title ? 96 : 0) + (columns.length ? 172 : 24);
+  const zoom = Math.min(1, (w * 0.92) / cardW);
+
+  c.save();
+  c.globalAlpha = alpha;
+  c.translate(w / 2, h * (h > 1500 ? 0.115 : 0.05) - (1 - alpha) * 50);
+  c.scale(zoom, zoom);
+  c.translate(-cardW / 2, 0);
+  roundRect(c, 4, 10, cardW, cardH, 32);
+  c.fillStyle = 'rgba(0,0,0,0.22)';
+  c.fill();
+  const sunset = c.createLinearGradient(0, 0, cardW * 0.5, cardH * 1.6);
+  sunset.addColorStop(0, '#2A1235');
+  sunset.addColorStop(0.45, '#6E2B2F');
+  sunset.addColorStop(1, '#99432B');
+  roundRect(c, 0, 0, cardW, cardH, 32);
+  c.fillStyle = sunset;
+  c.fill();
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  if (title) {
+    c.font = titleFont;
+    c.fillStyle = '#FFFFFF';
+    c.fillText(title, cardW / 2, 62, cardW - 80);
+  }
+  const top = title ? 96 : 0;
+  let x = (cardW - rowWidth) / 2;
+  columns.forEach(([value, label], i) => {
+    if (i) {
+      c.fillStyle = 'rgba(255,255,255,0.22)';
+      c.fillRect(x - 1, top + 38, 2, 98);
+    }
+    c.fillStyle = '#FCD8A8';
+    c.font = numberFont;
+    c.fillText(value, x + widths[i] / 2, top + 72);
+    c.fillStyle = 'rgba(255,244,232,0.9)';
+    c.font = labelFont;
+    c.fillText(label, x + widths[i] / 2, top + 132);
+    x += widths[i];
+  });
+  c.restore();
+}
+
+export interface TripLook {
+  settings: TripSettings;
+  routeColor: string;
+}
+
+/** Draws the video at `t` seconds, filling the canvas. */
+export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t: number) {
+  const { settings, routeColor } = look;
+  const style = TRIP_STYLES[settings.style] ?? TRIP_STYLES.atlas;
+  const { width: canvasW, height: canvasH } = c.canvas;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalAlpha = 1;
+  c.fillStyle = style.sea;
+  c.fillRect(0, 0, canvasW, canvasH);
+  if (!route) return;
+
+  const m = momentAt(route, t);
+  const { camera } = m;
+  const { width: w, height: h, legs, points } = route;
+  const k = canvasW / w;
+  const X = (x: number) => (x - camera.x) * camera.scale + w / 2;
+  const Y = (y: number) => (y - camera.y) * camera.scale + h / 2;
+
+  // Map
+  const layers = camera.scale < 1 / COARSE ? route.coarse : route.fine;
+  const px = (n: number) => n / camera.scale;
+  const zoom = camera.scale * k;
+  c.lineCap = c.lineJoin = 'round';
+  c.setTransform(zoom, 0, 0, zoom, X(route.originX) * k, Y(route.originY) * k);
+  c.strokeStyle = style.shallow;
+  c.lineWidth = px(22);
+  c.stroke(layers.land);
+  c.fillStyle = style.land;
+  c.fill(layers.land, 'evenodd');
+  c.fillRect(-WORLD * 2, mercatorY(-84) - route.originY, WORLD * 4, WORLD);
+  if (settings.showBorders) {
+    c.globalAlpha = clamp((Math.log(camera.scale) - Math.log(1 / COARSE)) / 0.7);
+    c.strokeStyle = style.state;
+    c.lineWidth = px(2.5);
+    if (c.globalAlpha > 0) c.stroke(layers.state);
+    c.globalAlpha = 1;
+  }
+  c.fillStyle = style.shallow;
+  c.fill(layers.lakes, 'evenodd');
+  if (settings.showBorders) {
+    c.strokeStyle = style.border;
+    c.lineWidth = px(3);
+    c.stroke(layers.india);
+  }
+
+  // From here on, in design pixels
+  c.setTransform(k, 0, 0, k, 0, 0);
+  c.textBaseline = 'middle';
+  if (settings.showCities) {
+    c.font = `600 25px ${TEXT_FONT}`;
+    c.textAlign = 'left';
+    c.lineWidth = 5;
+    c.strokeStyle = style.land;
+    c.fillStyle = style.city;
+    for (const city of route.cities) {
+      const alpha = clamp(Math.log(camera.scale / city.minScale) / 0.25);
+      const x = X(city.x);
+      const y = Y(city.y);
+      if (alpha <= 0 || x < -200 || x > w || y < -20 || y > h + 20) continue;
+      c.globalAlpha = alpha * 0.85;
+      c.beginPath();
+      c.arc(x, y, 4.5, 0, TAU);
+      c.fill();
+      c.strokeText(city.name, x + 12, y + 1);
+      c.fillText(city.name, x + 12, y + 1);
+    }
+    c.globalAlpha = 1;
+  }
+
+  // Route so far
+  const travelling = m.phase === 'travel';
+  const lastLeg = travelling ? m.stop : m.stop - 1;
+  for (let i = 0; i <= lastLeg; i++) {
+    const leg = legs[i];
+    const current = travelling && i === m.stop;
+    c.beginPath();
+    const end = current ? m.index : PATH_STEPS + 1;
+    for (let j = 0; j < end; j++) {
+      const [x, y] = leg.points[j];
+      if (j) c.lineTo(X(x), Y(y));
+      else c.moveTo(X(x), Y(y));
+    }
+    if (current) c.lineTo(X(camera.x), Y(camera.y));
+    c.strokeStyle = style.land;
+    c.lineWidth = 17;
+    c.globalAlpha = 0.75;
+    c.stroke();
+    c.globalAlpha = 1;
+    c.strokeStyle = routeColor;
+    c.lineWidth = 9;
+    if (leg.mode === 'flight') c.setLineDash([20, 17]);
+    else if (leg.mode === 'boat' || leg.mode === 'walk') c.setLineDash([1, 17]);
+    c.stroke();
+    c.setLineDash([]);
+  }
+
+  // Pins: all of them in the opening view, then only places reached and the one ahead
+  const opening = m.phase === 'intro' || m.phase === 'zoom';
+  const seen = travelling ? m.stop + 1 : m.stop;
+  for (const l of route.labels) {
+    const reached = l.first <= seen;
+    if (!reached && !opening) continue;
+    const x = X(l.x);
+    const y = Y(l.y);
+    c.globalAlpha = reached || m.phase !== 'zoom' ? 1 : 1 - m.p;
+    if (m.phase === 'stop' && l.first === m.stop && m.since < 0.35) {
+      const p = m.since / 0.35;
+      c.beginPath();
+      c.arc(x, y, 16 + 50 * p, 0, TAU);
+      c.strokeStyle = routeColor;
+      c.lineWidth = 7 * (1 - p) + 0.1;
+      c.stroke();
+    }
+    c.beginPath();
+    c.arc(x, y, 13, 0, TAU);
+    c.fillStyle = '#FFFFFF';
+    c.fill();
+    c.lineWidth = 8;
+    c.strokeStyle = routeColor;
+    c.stroke();
+    c.globalAlpha = 1;
+  }
+
+  // Names, with the current place on top
+  const currentLabel = points[clamp(seen, 0, points.length - 1)].label;
+  for (const l of [...route.labels.filter((o) => o !== currentLabel), currentLabel]) {
+    let alpha = l.first > seen || m.phase === 'intro' ? 0 : 1;
+    if (m.phase === 'zoom') alpha = l === currentLabel ? clamp(m.p * 3 - 2) : 0;
+    if (m.phase === 'outro' && !l.fitsOverview) alpha = 1 - clamp(m.p * 1.6);
+    if (travelling && l === currentLabel && l.first === seen) alpha = clamp(m.raw * 4 - 0.4);
+    if (alpha <= 0) continue;
+    const [dx, dy] = labelOffset(l.side, l.width);
+    const x = X(l.x) + dx;
+    const y = Y(l.y) + dy;
+    c.globalAlpha = alpha * 0.2;
+    roundRect(c, x + 3, y + 6, l.width, LABEL_HEIGHT, 16);
+    c.fillStyle = '#000000';
+    c.fill();
+    c.globalAlpha = alpha;
+    roundRect(c, x, y, l.width, LABEL_HEIGHT, 16);
+    c.fillStyle = '#FFFFFF';
+    c.fill();
+    c.fillStyle = INK;
+    c.font = `700 40px ${TEXT_FONT}`;
+    c.textAlign = 'left';
+    c.fillText(l.name, x + 18, y + 33);
+    c.globalAlpha = 1;
+  }
+
+  if (travelling) {
+    const { mode } = legs[m.stop];
+    const lift = Math.sin(Math.PI * m.p);
+    const size = (mode === 'flight' ? 1.15 + 0.35 * lift : 1.05) * clamp(Math.min(m.raw, 1 - m.raw) * 14 + 0.35);
+    c.save();
+    c.translate(w / 2, h / 2);
+    if (mode === 'flight') {
+      c.save();
+      c.translate(20 * lift, 34 * lift);
+      c.rotate(m.heading);
+      c.scale(size * 0.9, size * 0.9);
+      c.globalAlpha = 0.2;
+      c.beginPath();
+      c.ellipse(0, 0, 52, 9, 0, 0, TAU);
+      c.ellipse(-4, 0, 10, 50, 0, 0, TAU);
+      c.fillStyle = '#000000';
+      c.fill();
+      c.restore();
+    }
+    c.rotate(m.heading);
+    c.scale(size, size);
+    drawVehicle(c, mode, m.p);
+    c.restore();
+  }
+
+  // On arrival, flash the leg's distance at the middle of its line, or as near as the view shows
+  if (settings.showDistance && m.phase === 'stop' && m.stop > 0) {
+    const leg = legs[m.stop - 1];
+    const alpha = clamp(m.since / 0.12) * clamp((route.dwell - m.since) / 0.25);
+    let x = 0;
+    let y = 0;
+    for (let j = PATH_STEPS / 2; j <= PATH_STEPS; j += 2) {
+      x = X(leg.points[j][0]);
+      y = Y(leg.points[j][1]);
+      if (x > 110 && x < w - 110 && y > h * 0.12 && y < h * 0.82) break;
+    }
+    const pop = 1 + 0.35 * (1 - clamp(m.since / 0.2));
+    c.save();
+    c.translate(x, y);
+    c.scale(pop, pop);
+    c.globalAlpha = alpha;
+    c.font = `700 40px ${TEXT_FONT}`;
+    c.textAlign = 'center';
+    c.lineWidth = 14;
+    c.strokeStyle = style.land;
+    c.fillStyle = settings.style === 'night' ? '#FFFFFF' : INK;
+    const text = formatDistance(leg.km, settings.unit);
+    c.strokeText(text, 0, 1);
+    c.fillText(text, 0, 1);
+    c.restore();
+  }
+
+  const title = settings.title.trim();
+  if (m.phase === 'intro' && title) drawCard(c, w, h, title, [], 1 - clamp((t - route.intro + 0.3) / 0.3));
+  if (m.phase === 'outro' && m.p > 0.67) {
+    drawCard(c, w, h, title, describeStats(route.stats, settings.unit), clamp(m.p * 3 - 2));
+  }
+}

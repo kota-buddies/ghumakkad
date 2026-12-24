@@ -2,6 +2,10 @@
 
 Track every Indian state, union territory and district you've visited, keep trip notes, and export a 9:16 story card to share.
 
+## Trip video
+
+The **Trip video** tab turns a list of places into an animated map. Add places in order, pick how you travelled, drag the numbers to reorder, then share or save an MP4. The video is made in the browser, so nothing is uploaded. Map data is in `public/data/trip` (Natural Earth; places from [GeoNames](https://www.geonames.org), CC BY 4.0).
+
 ## Your data stays with you
 
 There is no server and no account. Everything you mark is saved in your own browser (`localStorage`). Other people using the same link see only their own map, never yours.

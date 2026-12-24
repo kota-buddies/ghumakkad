@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, RotateCcw, Share2 } from 'lucide-react';
+import { Check, RotateCcw } from 'lucide-react';
 import type {
   IndiaMapDataset,
   MapLayerMode,
@@ -12,6 +12,8 @@ import {
   getMapTheme,
 } from '../utils/colors';
 import { projectFeaturesToSvg } from '../utils/indiaMapData';
+import type { AppView } from './AppHeader';
+import { AppHeader } from './AppHeader';
 import { DistrictStatesPanel, PlaceChecklist, type ChecklistItem } from './PlaceChecklist';
 import { ProgressCard } from './ProgressCard';
 import { ZoomableMapCanvas, type RegionStyleInfo } from './ZoomableMapCanvas';
@@ -35,6 +37,7 @@ interface IndiaMapViewProps {
   onOpenStateDetail: (stateId: string) => void;
   onOpenShareCard: () => void;
   onOpenProfile: () => void;
+  onChangeView: (view: AppView) => void;
   onResetAllMap: () => void;
   onRestoreVisited: (
     visitedStates: Record<string, boolean>,
@@ -58,6 +61,7 @@ export const IndiaMapView: React.FC<IndiaMapViewProps> = ({
   onOpenStateDetail,
   onOpenShareCard,
   onOpenProfile,
+  onChangeView,
   onResetAllMap,
   onRestoreVisited,
 }) => {
@@ -223,47 +227,16 @@ export const IndiaMapView: React.FC<IndiaMapViewProps> = ({
     }, 3500);
   }, [visitedStates, visitedDistricts, onResetAllMap]);
 
-  const avatarInitials = useMemo(() => {
-    const parts = profile.name.trim().split(/\s+/).filter(Boolean);
-    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-    return (profile.name.slice(0, 2) || 'TR').toUpperCase();
-  }, [profile.name]);
-
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F7F5] text-[#111915]">
-      {/* Sticky Top Header — Share CTA visible on BOTH Mobile and Desktop */}
-      <header className="sticky top-0 z-30 bg-[#F6F7F5]/94 backdrop-blur-md border-b border-[#E2E6E1]">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-15 flex items-center justify-between gap-3">
-          <h1 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-[#111915] whitespace-nowrap shrink-0">
-            Ghumakkad
-          </h1>
-
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={onOpenShareCard}
-              className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 h-10 rounded-xl text-white text-xs sm:text-sm font-semibold transition-all hover:opacity-95 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
-              style={{
-                background: 'linear-gradient(135deg, #2E1437 0%, #99432B 100%)',
-              }}
-            >
-              <Share2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              <span className="sm:hidden">Share</span>
-              <span className="hidden sm:inline">Share my map</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenProfile}
-              aria-label={`Edit profile for ${profile.name}`}
-              title={`${profile.name} · Change display name or map colour`}
-              className="w-10 h-10 rounded-full bg-[#111915] text-white font-display font-bold text-xs flex items-center justify-center shadow-xs hover:bg-[#232F28] active:scale-95 transition-all cursor-pointer shrink-0"
-            >
-              {avatarInitials}
-            </button>
-          </div>
-        </div>
-      </header>
+      <AppHeader
+        view="map"
+        onChangeView={onChangeView}
+        profileName={profile.name}
+        onOpenProfile={onOpenProfile}
+        onShare={onOpenShareCard}
+        shareLabel="Share my map"
+      />
 
       {/* Main Map-First Stage */}
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-3.5 pb-6 flex flex-col gap-3">

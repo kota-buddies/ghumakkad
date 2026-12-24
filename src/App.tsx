@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
+import type { AppView } from './components/AppHeader';
 import { IndiaMapView } from './components/IndiaMapView';
 import { ProfileModal } from './components/ProfileModal';
 import { ShareCardModal } from './components/ShareCardModal';
@@ -7,7 +8,15 @@ import { useTravelStore } from './hooks/useTravelStore';
 import type { IndiaMapDataset } from './types/map';
 import { loadIndiaMapDataset } from './utils/indiaMapData';
 
+// Loaded on demand: the map tracker doesn't need the video code
+const TripView = lazy(() =>
+  import('./components/TripView').then((m) => ({ default: m.TripView }))
+);
+
+const viewFromHash = (): AppView => (window.location.hash === '#trip' ? 'trip' : 'map');
+
 export default function App() {
+  const [view, setView] = useState<AppView>(viewFromHash);
   const [dataset, setDataset] = useState<IndiaMapDataset | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeStateId, setActiveStateId] = useState<string | null>(null);
@@ -26,6 +35,17 @@ export default function App() {
     resetStateDistricts,
     restoreVisited,
   } = useTravelStore();
+
+  // The section lives in the address, so links and the back button work
+  useEffect(() => {
+    const syncView = () => setView(viewFromHash());
+    window.addEventListener('hashchange', syncView);
+    return () => window.removeEventListener('hashchange', syncView);
+  }, []);
+  const changeView = (next: AppView) => {
+    window.location.hash = next === 'trip' ? 'trip' : 'map';
+    window.scrollTo(0, 0);
+  };
 
   useEffect(() => {
     let active = true;
@@ -77,7 +97,15 @@ export default function App() {
 
   return (
     <>
-      {activeStateFeature ? (
+      {view === 'trip' ? (
+        <Suspense fallback={<div className="min-h-screen bg-[#F6F7F5]" />}>
+          <TripView
+            profile={data.profile}
+            onChangeView={changeView}
+            onOpenProfile={() => setIsProfileOpen(true)}
+          />
+        </Suspense>
+      ) : activeStateFeature ? (
         <StateDetailView
           dataset={dataset}
           stateFeature={activeStateFeature}
@@ -113,6 +141,7 @@ export default function App() {
           onOpenStateDetail={(stateId) => setActiveStateId(stateId)}
           onOpenShareCard={() => setIsShareOpen(true)}
           onOpenProfile={() => setIsProfileOpen(true)}
+          onChangeView={changeView}
           onResetAllMap={resetAllMap}
           onRestoreVisited={restoreVisited}
         />
