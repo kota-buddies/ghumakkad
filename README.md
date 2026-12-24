@@ -1,4 +1,4 @@
-# Ghumakkad — India Travel Map
+# MapMasala — India Travel Map
 
 Track every Indian state, union territory and district you've visited, keep trip notes, and export a 9:16 story card to share.
 
@@ -23,4 +23,4 @@ bun run dev   # or: npm run dev
 
 Pushes to `main` deploy automatically to GitHub Pages.
 
-To publish to Cloudflare Pages (project `ghumakkad-trips`): `tools/deploy.sh`. It needs wrangler logged in.
+To publish to Cloudflare Pages (project `mapmasala`): `tools/deploy.sh`. It needs wrangler logged in.

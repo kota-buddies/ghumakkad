@@ -1,6 +1,11 @@
 export type TripMode = 'flight' | 'train' | 'bus' | 'car' | 'bike' | 'boat' | 'walk';
-export type TripStyleKey = 'classic' | 'atlas' | 'green' | 'night' | 'rose' | 'paper';
-export type TripShape = '9:16' | '4:5' | '1:1' | '16:9';
+export type TripStyleKey = 'journal' | 'classic' | 'atlas' | 'green' | 'night' | 'rose' | 'paper';
+/** 'full' takes the shape of the window; it is only offered on wide screens. */
+export type TripShape = 'full' | '16:9' | '4:3' | '1:1' | '4:5' | '9:16';
+export interface TripSize {
+  width: number;
+  height: number;
+}
 
 export interface TripStop {
   id: string;
@@ -45,9 +50,19 @@ export const TRIP_MODES: Array<{ key: TripMode; label: string }> = [
   { key: 'walk', label: 'Walk' },
 ];
 
-export const TRIP_SHAPES: Record<TripShape, { label: string; width: number; height: number }> = {
-  '9:16': { label: 'Reel or Story', width: 1080, height: 1920 },
-  '4:5': { label: 'Post (4:5)', width: 1080, height: 1350 },
-  '1:1': { label: 'Square', width: 1080, height: 1080 },
-  '16:9': { label: 'Wide', width: 1920, height: 1080 },
+export const TRIP_SHAPES: Record<Exclude<TripShape, 'full'>, TripSize & { hint: string }> = {
+  '16:9': { hint: 'Wide, for YouTube and laptops', width: 1920, height: 1080 },
+  '4:3': { hint: 'Classic screen', width: 1440, height: 1080 },
+  '1:1': { hint: 'Square post', width: 1080, height: 1080 },
+  '4:5': { hint: 'Tall post', width: 1080, height: 1350 },
+  '9:16': { hint: 'Reel, Story or Short', width: 1080, height: 1920 },
 };
+
+/** The video size for a given space on screen: as large as 1080p allows, in even numbers for the encoder. */
+export function fullSize(width: number, height: number): TripSize {
+  const ratio = Math.max(0.5, Math.min(2.4, width / Math.max(1, height)));
+  const even = (n: number) => Math.round(n / 2) * 2;
+  if (ratio >= 16 / 9) return { width: 1920, height: even(1920 / ratio) };
+  if (ratio >= 1) return { width: even(1080 * ratio), height: 1080 };
+  return ratio >= 9 / 16 ? { width: 1080, height: even(1080 / ratio) } : { width: even(1920 * ratio), height: 1920 };
+}

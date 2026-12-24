@@ -2,21 +2,22 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Pause, Play, Plus, Undo2 } from 'lucide-react';
 import { Reorder } from 'motion/react';
 import { useTripRoads } from '../hooks/useTripRoads';
-import { useTripStore } from '../hooks/useTripStore';
+import { WIDE_SCREEN, useTripStore } from '../hooks/useTripStore';
 import type { UserProfile } from '../types/map';
 import type { TripSettings, TripShape, TripStop } from '../types/trip';
-import { TRIP_SHAPES } from '../types/trip';
+import { TRIP_SHAPES, fullSize } from '../types/trip';
 import { getMapTheme } from '../utils/colors';
 import type { TripMap, TripRoute } from '../utils/tripMap';
-import { TRIP_STYLES, buildTripRoute, drawTripFrame, loadTripMap } from '../utils/tripMap';
+import { TRIP_STYLES, buildTripRoute, loadTripMap } from '../utils/tripMap';
+import { drawTrip } from '../utils/tripScene';
 import { isPlaced, newStop, parseStops, placeToStop, resolveStop } from '../utils/tripPlaces';
 import type { AppView } from './AppHeader';
 import { AppHeader } from './AppHeader';
 import { ShareTripModal } from './ShareTripModal';
 import { TripStopRow } from './TripStopRow';
 
-/** Phones get a lighter preview; the saved video is always full size. */
-const PREVIEW_SHORT_SIDE = window.matchMedia('(max-width: 640px)').matches ? 600 : 720;
+/** The preview never draws more pixels than this, to stay smooth; the saved video is always full size. */
+const PREVIEW_PIXELS = window.matchMedia(WIDE_SCREEN).matches ? 1_500_000 : 650_000;
 
 interface TripViewProps {
   profile: UserProfile;
@@ -47,9 +48,31 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
   const clockRef = useRef<HTMLSpanElement>(null);
   const timeRef = useRef(0);
 
+  // On wide screens the map takes all the space beside the list
+  const [isWide, setIsWide] = useState(() => window.matchMedia(WIDE_SCREEN).matches);
+  const [space, setSpace] = useState({ width: 1280, height: 720 });
+  const spaceRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!spaceRef.current) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setIsWide(window.matchMedia(WIDE_SCREEN).matches);
+      if (width && height) setSpace({ width, height });
+    });
+    observer.observe(spaceRef.current);
+    return () => observer.disconnect();
+  }, []);
+
+  const shape: TripShape = settings.shape === 'full' && !isWide ? '9:16' : settings.shape;
+  const { width: videoWidth, height: videoHeight } = shape === 'full' ? fullSize(space.width, space.height) : TRIP_SHAPES[shape];
+  const size = useMemo(() => ({ width: videoWidth, height: videoHeight }), [videoWidth, videoHeight]);
+  const ratio = videoWidth / videoHeight;
+  const boxWidth = Math.min(space.width - 48, (space.height - 48) * ratio);
+
   const loadMap = useCallback(() => {
     setLoadError(false);
-    Promise.all([loadTripMap(), document.fonts.ready])
+    // Canvas text doesn't make the browser fetch a font, so ask for the handwriting one
+    Promise.all([loadTripMap(), document.fonts.ready, document.fonts.load('600 46px Caveat').catch(() => [])])
       .then(([loaded]) => setMap(loaded))
       .catch((err) => {
         console.error(err);
@@ -59,28 +82,30 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
   useEffect(loadMap, [loadMap]);
 
   // Rebuild shortly after the last change, so dragging and typing stay smooth
-  const { shape: videoShape, speed, title } = settings;
+  const { speed, title } = settings;
   useEffect(() => {
     if (!map) return;
-    const timer = window.setTimeout(() => setRoute(buildTripRoute(map, stops, settings)), 120);
+    const timer = window.setTimeout(() => setRoute(buildTripRoute(map, stops, settings, size)), 120);
     return () => window.clearTimeout(timer);
     // Only these settings change the route itself; the rest are read while drawing
-  }, [map, stops, roadsVersion, videoShape, speed, title]);
+  }, [map, stops, roadsVersion, size, speed, title]);
 
   const look = useMemo(
     () => ({ settings, routeColor: settings.style === 'night' ? theme.shareVisited : theme.primary }),
     [settings, theme]
   );
 
-  const shape = TRIP_SHAPES[settings.shape];
-  const previewScale = PREVIEW_SHORT_SIDE / Math.min(shape.width, shape.height);
+  // The preview keeps the exact shape of the video, as large as the space allows
+  const previewScale = Math.min(1, Math.sqrt(PREVIEW_PIXELS / (size.width * size.height)));
+  const canvasWidth = Math.round(size.width * previewScale);
+  const canvasHeight = Math.round(size.height * previewScale);
 
   const paint = useCallback(() => {
     const ctx = canvasRef.current?.getContext('2d');
     if (!ctx) return;
     const duration = route?.duration ?? 0;
     if (timeRef.current > duration) timeRef.current = 0;
-    drawTripFrame(ctx, route, look, timeRef.current);
+    drawTrip(ctx, route, look, timeRef.current);
     if (seekRef.current) seekRef.current.value = String(duration ? (timeRef.current / duration) * 1000 : 0);
     if (clockRef.current) clockRef.current.textContent = `${clock(timeRef.current)} / ${clock(duration)}`;
   }, [route, look]);
@@ -98,7 +123,7 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [paint, playing, route, isShareOpen, settings.shape]);
+  }, [paint, playing, route, isShareOpen, canvasWidth, canvasHeight]);
 
   useEffect(() => {
     if (!focusId) return;
@@ -158,7 +183,7 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
   const canShare = Boolean(route && route.legs.length);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F7F5] text-[#111915]">
+    <div className="min-h-screen md:h-svh flex flex-col bg-[#FFF6E3] text-[#111915]">
       <AppHeader
         view="trip"
         onChangeView={onChangeView}
@@ -169,20 +194,29 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
         shareDisabled={!canShare}
       />
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-3.5 pb-8 grid gap-4 md:gap-6 md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] items-start">
+      <main className="flex-1 min-h-0 w-full flex flex-col md:flex-row-reverse">
         {/* Preview */}
-        <section aria-label="Preview" className="md:sticky md:top-20">
+        <section aria-label="Preview" className="md:flex-1 min-w-0 flex flex-col px-4 pt-3.5 md:p-0">
+          <div ref={spaceRef} className="md:flex-1 min-h-0 flex items-center justify-center md:bg-[#BFE9E4] md:overflow-hidden">
           <div
-            className="trip-preview relative mx-auto rounded-3xl border border-[#E2E6E1] overflow-hidden shadow-2xs bg-[#8FD3F4]"
-            style={{
-              aspectRatio: `${shape.width} / ${shape.height}`,
-              ['--ratio' as string]: shape.width / shape.height,
-            }}
+            className={`relative overflow-hidden bg-[#5CCBCB] ${
+              shape === 'full'
+                ? ''
+                : shape === '9:16'
+                  ? // Framed like a phone, as that is where this size is watched
+                    'rounded-3xl border-[3px] border-[#111915] shadow-[5px_6px_0_#111915]'
+                  : 'rounded-xl shadow-[0_6px_24px_rgba(60,40,10,0.18)]'
+            } ${isWide ? '' : 'trip-preview'}`}
+            style={
+              shape === 'full'
+                ? { width: '100%', height: '100%' }
+                : { aspectRatio: `${videoWidth} / ${videoHeight}`, ['--ratio' as string]: ratio, width: isWide ? boxWidth : undefined }
+            }
           >
             <canvas
               ref={canvasRef}
-              width={Math.round(shape.width * previewScale)}
-              height={Math.round(shape.height * previewScale)}
+              width={canvasWidth}
+              height={canvasHeight}
               role="img"
               aria-label="Animated map of your trip"
               className="block w-full h-full"
@@ -210,7 +244,8 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
               </div>
             )}
           </div>
-          <div className="mt-2.5 flex items-center gap-3">
+          </div>
+          <div className="mt-2.5 md:mt-0 md:px-4 md:py-2 md:bg-white md:border-t md:border-[#E2E6E1] flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <button
               type="button"
               onClick={() => setPlaying((p) => !p)}
@@ -235,14 +270,42 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
               style={{ color: theme.primary }}
             />
             <span ref={clockRef} className="text-xs text-[#55605A] tabular-nums" />
+            <div role="group" aria-label="Video size" className="w-full lg:w-auto flex gap-1 p-1 rounded-xl bg-[#F1ECDD]">
+              {([...(isWide ? ['full'] : []), ...Object.keys(TRIP_SHAPES)] as TripShape[]).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={shape === key}
+                  title={key === 'full' ? 'The shape of your window' : TRIP_SHAPES[key].hint}
+                  onClick={() => updateSettings({ shape: key })}
+                  className={`flex-1 px-2.5 h-9 rounded-lg text-xs font-bold tabular-nums cursor-pointer transition-colors ${
+                    shape === key ? 'bg-[#111915] text-white' : 'text-[#55605A] hover:bg-white'
+                  }`}
+                >
+                  {key === 'full' ? 'Full' : key}
+                </button>
+              ))}
+            </div>
           </div>
         </section>
 
         {/* Places and settings */}
-        <div className="flex flex-col gap-3 min-w-0">
+        <div className="flex flex-col gap-3 min-w-0 px-4 py-4 md:w-[380px] md:shrink-0 md:overflow-y-auto md:border-r md:border-[#E9DFC6] subtle-scroll">
           <section className="bg-white rounded-2xl border border-[#E5E9E4] shadow-2xs px-4 sm:px-5 py-4">
+            <label htmlFor="trip-title" className={LABEL}>
+              Title on the video (optional)
+            </label>
+            <input
+              id="trip-title"
+              type="text"
+              maxLength={40}
+              value={settings.title}
+              onChange={(e) => updateSettings({ title: e.target.value })}
+              className={`${FIELD} mb-4`}
+            />
+
             <div className="flex items-center justify-between gap-3 min-h-9 mb-1.5">
-              <h2 className="font-display text-base sm:text-lg font-extrabold tracking-tight">Places you visited</h2>
+              <h2 className="font-display text-base sm:text-lg font-extrabold tracking-tight">Places visited</h2>
               {canUndo && (
                 <button
                   type="button"
@@ -336,7 +399,6 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
         <ShareTripModal
           route={route}
           look={look}
-          stops={stops}
           accentColor={theme.primary}
           onClose={() => setIsShareOpen(false)}
         />
@@ -361,7 +423,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, accentColor, se
   <div className="px-4 sm:px-5 pb-5 flex flex-col gap-4">
     <div>
       <span className={LABEL}>Map style</span>
-      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+      <div className="grid grid-cols-4 gap-2">
         {(Object.keys(TRIP_STYLES) as Array<keyof typeof TRIP_STYLES>).map((key) => {
           const style = TRIP_STYLES[key];
           return (
@@ -411,57 +473,24 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, accentColor, se
     </div>
 
     <div>
-      <label htmlFor="trip-title" className={LABEL}>
-        Title on the video (optional)
+      <label htmlFor="trip-unit" className={LABEL}>
+        Distance
       </label>
-      <input
-        id="trip-title"
-        type="text"
-        maxLength={40}
-        value={settings.title}
-        onChange={(e) => onChange({ title: e.target.value })}
+      <select
+        id="trip-unit"
+        value={settings.unit}
+        onChange={(e) => onChange({ unit: e.target.value as 'km' | 'mi' })}
         className={FIELD}
-      />
-    </div>
-
-    <div className="grid grid-cols-2 gap-3">
-      <div>
-        <label htmlFor="trip-shape" className={LABEL}>
-          Shape
-        </label>
-        <select
-          id="trip-shape"
-          value={settings.shape}
-          onChange={(e) => onChange({ shape: e.target.value as TripShape })}
-          className={FIELD}
-        >
-          {Object.entries(TRIP_SHAPES).map(([key, s]) => (
-            <option key={key} value={key}>
-              {s.label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div>
-        <label htmlFor="trip-unit" className={LABEL}>
-          Distance
-        </label>
-        <select
-          id="trip-unit"
-          value={settings.unit}
-          onChange={(e) => onChange({ unit: e.target.value as 'km' | 'mi' })}
-          className={FIELD}
-        >
-          <option value="km">Kilometres</option>
-          <option value="mi">Miles</option>
-        </select>
-      </div>
+      >
+        <option value="km">Kilometres</option>
+        <option value="mi">Miles</option>
+      </select>
     </div>
 
     <div className="flex flex-col">
       {(
         [
-          ['showDistance', 'Flash the distance on arrival'],
+          ['showDistance', 'Distance counter'],
           ['showCities', 'Names of nearby cities'],
           ['showBorders', 'State and country borders'],
         ] as const

@@ -1,6 +1,6 @@
 {
-  "name": "Ghumakkad",
-  "description": "Track every Indian state, union territory, and district you have visited on an official India map, keep trip notes, and export a 9:16 story share card.",
+  "name": "MapMasala",
+  "description": "Turn your trips into animated map videos, and colour in every Indian state and district you have visited.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

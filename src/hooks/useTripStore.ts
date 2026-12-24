@@ -2,7 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import type { TripData, TripMode, TripSettings, TripStop } from '../types/trip';
 import { newStop } from '../utils/tripPlaces';
 
-const STORAGE_KEY = 'ghumakkad_trip_v2';
+/** From here up the map fills the window beside the list of places. */
+export const WIDE_SCREEN = '(min-width: 768px)';
+const STORAGE_KEY = 'ghumakkad_trip_v3';
+/** From before the 3D map: its places are kept, its look and size are not. */
+const OLD_KEY = 'ghumakkad_trip_v2';
 
 const sampleStop = (name: string, lat: number, lon: number, mode: TripMode | '') =>
   newStop({ query: name, name, country: 'IN', lat, lon, mode });
@@ -11,8 +15,8 @@ const defaultTrip = (): TripData => ({
   isSample: true,
   settings: {
     title: '',
-    style: 'classic',
-    shape: '9:16',
+    style: 'journal',
+    shape: 'full', // Phones show this as 9:16
     speed: 1.8,
     unit: 'km',
     showDistance: true,
@@ -32,11 +36,12 @@ const defaultTrip = (): TripData => ({
 function loadTrip(): TripData {
   const base = defaultTrip();
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Partial<TripData> | null;
+    const current = localStorage.getItem(STORAGE_KEY);
+    const saved = JSON.parse(current ?? localStorage.getItem(OLD_KEY) ?? 'null') as Partial<TripData> | null;
     if (!saved || !Array.isArray(saved.stops)) return base;
     return {
       stops: saved.stops.map((s) => newStop(s)),
-      settings: { ...base.settings, ...saved.settings },
+      settings: current ? { ...base.settings, ...saved.settings } : { ...base.settings, title: saved.settings?.title ?? '' },
       isSample: Boolean(saved.isSample),
     };
   } catch {

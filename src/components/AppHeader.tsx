@@ -11,6 +11,7 @@ interface AppHeaderProps {
   onShare: () => void;
   shareLabel: string;
   shareDisabled?: boolean;
+  shareColor?: string;
 }
 
 const TABS = [
@@ -26,6 +27,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   onShare,
   shareLabel,
   shareDisabled = false,
+  shareColor = '#DE560F',
 }) => {
   const parts = profileName.trim().split(/\s+/).filter(Boolean);
   const initials = (
@@ -34,9 +36,9 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
 
   return (
     <header className="sticky top-0 z-30 bg-[#F6F7F5]/94 backdrop-blur-md border-b border-[#E2E6E1]">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 min-h-15 py-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5">
+      <div className="px-4 sm:px-6 min-h-15 py-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5">
         <h1 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-[#111915] whitespace-nowrap shrink-0">
-          Ghumakkad
+          MapMasala
         </h1>
 
         <nav
@@ -65,9 +67,9 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             onClick={onShare}
             disabled={shareDisabled}
             className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 h-10 rounded-xl text-white text-xs sm:text-sm font-semibold transition-all hover:opacity-95 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer shadow-xs disabled:opacity-40 disabled:cursor-not-allowed"
-            style={{ background: 'linear-gradient(135deg, #2E1437 0%, #99432B 100%)' }}
+            style={{ backgroundColor: shareColor }}
           >
-            <Share2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <Share2 className="w-4 h-4" />
             <span className="sm:hidden">Share</span>
             <span className="hidden sm:inline">{shareLabel}</span>
           </button>

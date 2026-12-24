@@ -57,6 +57,8 @@ export interface IndiaMapDataset {
 export interface UserProfile {
   name: string;
   mapColor: MapColorKey;
+  /** Colour of visited places on My map. Set together with mapColor once the user picks one. */
+  visitedColor: MapColorKey;
 }
 
 export interface TravelStoreData {

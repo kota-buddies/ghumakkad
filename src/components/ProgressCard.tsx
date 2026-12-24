@@ -11,6 +11,8 @@ interface ProgressCardProps {
   panel?: React.ReactNode;
   /** Accessible name for the expand button, e.g. "Show states and UTs list". */
   panelToggleLabel?: string;
+  /** Starts with the checklist showing, where there is room for it. */
+  defaultOpen?: boolean;
 }
 
 export const ProgressCard: React.FC<ProgressCardProps> = ({
@@ -21,9 +23,10 @@ export const ProgressCard: React.FC<ProgressCardProps> = ({
   ariaLabel,
   panel,
   panelToggleLabel = 'Show list',
+  defaultOpen = false,
 }) => {
   const clampedPct = Math.max(0, Math.min(100, percentage));
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const panelId = useId();
 
   const header = (

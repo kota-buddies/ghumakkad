@@ -1,4 +1,4 @@
-import { geoMercator, geoPath } from 'd3-geo';
+import { geoMercator, geoPath, type GeoProjection } from 'd3-geo';
 import type { Feature, FeatureCollection, MultiPolygon, Polygon, Position } from 'geojson';
 import polylabel from 'polylabel';
 import * as topojson from 'topojson-client';
@@ -367,6 +367,27 @@ function computeProjectedAnchor(
   };
 }
 
+/** The projection that fits these places into a box. */
+export function fitProjection(
+  features: Array<StateFeature | DistrictFeature>,
+  width: number,
+  height: number,
+  padding: number
+): GeoProjection {
+  const fc: FeatureCollection = {
+    type: 'FeatureCollection',
+    features,
+  };
+
+  return geoMercator().fitExtent(
+    [
+      [padding, padding],
+      [width - padding, height - padding],
+    ],
+    fc
+  );
+}
+
 export function projectFeaturesToSvg(
   features: Array<StateFeature | DistrictFeature>,
   width: number,
@@ -375,19 +396,7 @@ export function projectFeaturesToSvg(
 ): ProjectedRegion[] {
   if (features.length === 0) return [];
 
-  const fc: FeatureCollection = {
-    type: 'FeatureCollection',
-    features,
-  };
-
-  const projection = geoMercator().fitExtent(
-    [
-      [padding, padding],
-      [width - padding, height - padding],
-    ],
-    fc
-  );
-
+  const projection = fitProjection(features, width, height, padding);
   const pathGenerator = geoPath().projection(projection);
 
   return features.map((f) => {
@@ -406,6 +415,28 @@ export function projectFeaturesToSvg(
       stateId: !isState ? (f.properties as DistrictFeature['properties']).stateId : undefined,
     };
   });
+}
+
+/**
+ * All the places as one lighter path, for the shadow and edge below them. Specks of islands are left
+ * out, as an edge would be bigger than the island.
+ */
+export function roughOutline(regions: ProjectedRegion[], step = 1): string {
+  let out = '';
+  for (const { pathD } of regions) {
+    for (const ring of pathD.split('M').slice(1)) {
+      const points = ring.replace('Z', '').split('L').map((p) => p.split(',').map(Number));
+      const kept = [points[0]];
+      let reach = 0;
+      for (const p of points) {
+        const last = kept[kept.length - 1];
+        if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= step) kept.push(p);
+        reach = Math.max(reach, Math.hypot(p[0] - points[0][0], p[1] - points[0][1]));
+      }
+      if (reach > 5) out += `M${kept.map((p) => p.map((n) => n.toFixed(1)).join(',')).join('L')}Z`;
+    }
+  }
+  return out;
 }
 
 export interface ScreenBox {

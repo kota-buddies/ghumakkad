@@ -2,7 +2,6 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import type { AppView } from './components/AppHeader';
 import { IndiaMapView } from './components/IndiaMapView';
 import { ProfileModal } from './components/ProfileModal';
-import { ShareCardModal } from './components/ShareCardModal';
 import { StateDetailView } from './components/StateDetailView';
 import { useTravelStore } from './hooks/useTravelStore';
 import type { IndiaMapDataset } from './types/map';
@@ -11,6 +10,9 @@ import { loadIndiaMapDataset } from './utils/indiaMapData';
 // Loaded on demand: the map tracker doesn't need the video code
 const TripView = lazy(() =>
   import('./components/TripView').then((m) => ({ default: m.TripView }))
+);
+const ShareCardModal = lazy(() =>
+  import('./components/ShareCardModal').then((m) => ({ default: m.ShareCardModal }))
 );
 
 const viewFromHash = (): AppView => (window.location.hash === '#map' ? 'map' : 'trip');
@@ -88,12 +90,13 @@ export default function App() {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-[#F6F7F5] p-6">
         <div className="w-10 h-10 rounded-full border-2 border-[#DCE2DB] border-t-[#16804D] animate-spin" />
-        <p className="mt-4 font-display text-base font-semibold text-[#111915]">Ghumakkad</p>
+        <p className="mt-4 font-display text-base font-semibold text-[#111915]">MapMasala</p>
         <p className="text-xs text-[#6B766F] mt-1">Loading India states &amp; districts…</p>
       </div>
     );
   }
 
+  const mapProfile = { ...data.profile, mapColor: data.profile.visitedColor };
   const activeStateFeature = activeStateId && dataset ? dataset.statesById[activeStateId] ?? null : null;
 
   return (
@@ -113,7 +116,7 @@ export default function App() {
           isStateVisited={Boolean(data.visitedStates[activeStateFeature.properties.id])}
           visitedDistricts={data.visitedDistricts}
           districtNotes={data.districtNotes}
-          mapColor={data.profile.mapColor}
+          mapColor={data.profile.visitedColor}
           showNames={data.showNames}
           onBack={() => setActiveStateId(null)}
           onToggleStateVisited={toggleStateVisited}
@@ -134,7 +137,7 @@ export default function App() {
           visitedDistricts={data.visitedDistricts}
           stateNotes={data.stateNotes}
           districtNotes={data.districtNotes}
-          profile={data.profile}
+          profile={mapProfile}
           onChangeLayerMode={setLayerMode}
           onToggleShowNames={toggleShowNames}
           onToggleStateVisited={toggleStateVisited}
@@ -149,20 +152,24 @@ export default function App() {
       ) : null}
 
       {isShareOpen && dataset && (
-        <ShareCardModal
-          dataset={dataset}
-          layerMode={data.layerMode}
-          visitedStates={data.visitedStates}
-          visitedDistricts={data.visitedDistricts}
-          profile={data.profile}
-          onClose={() => setIsShareOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <ShareCardModal
+            dataset={dataset}
+            layerMode={data.layerMode}
+            visitedStates={data.visitedStates}
+            visitedDistricts={data.visitedDistricts}
+            profile={mapProfile}
+            onClose={() => setIsShareOpen(false)}
+          />
+        </Suspense>
       )}
 
       {isProfileOpen && (
         <ProfileModal
           profile={data.profile}
-          onSave={updateProfile}
+          onSave={(next) =>
+            updateProfile(next.mapColor === data.profile.mapColor ? next : { ...next, visitedColor: next.mapColor })
+          }
           onClose={() => setIsProfileOpen(false)}
         />
       )}

@@ -1,12 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Minus, Plus, RotateCcw } from 'lucide-react';
 import type { ProjectedRegion } from '../types/map';
 import { MAP_COLORS } from '../utils/colors';
-import { computeCallouts, computeVisibleLabels } from '../utils/indiaMapData';
+import { computeCallouts, computeVisibleLabels, roughOutline } from '../utils/indiaMapData';
+import type { MapScene } from '../utils/mapScene';
 
 export interface RegionStyleInfo {
   fill: string;
   isDark: boolean;
+  /** Stands higher than its neighbours, with this colour on its edge. */
+  raised?: string;
 }
 
 interface ZoomableMapCanvasProps {
@@ -23,6 +26,8 @@ interface ZoomableMapCanvasProps {
   onRegionTap: (region: ProjectedRegion) => void;
   onBackgroundTap?: () => void;
   ariaLabel: string;
+  /** Width on the left that panels cover. */
+  insetLeft?: number;
   className?: string;
 }
 
@@ -55,12 +60,20 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
   onRegionTap,
   onBackgroundTap,
   ariaLabel,
+  insetLeft = 0,
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [transform, setTransform] = useState<TransformState>({ scale: 1, tx: 0, ty: 0 });
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  // The 3D map. Devices that can't draw it get the flat one.
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [scene, setScene] = useState<MapScene | null>(null);
+  const [flat, setFlat] = useState(false);
+  const [, redraw] = useState(0);
+  const [size, setSize] = useState({ width: 1, height: 1 });
 
   // Reset zoom cleanly when switching between national map and state maps
   const regionSignature = useMemo(
@@ -71,6 +84,50 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
     setTransform({ scale: 1, tx: 0, ty: 0 });
     setHoveredId(null);
   }, [regionSignature]);
+
+  useEffect(() => {
+    if (regions.length === 0) return;
+    let made: MapScene | null = null;
+    let active = true;
+    import('../utils/mapScene')
+      .then(({ MapScene }) => {
+        const host = hostRef.current;
+        if (!active || !host) return;
+        made = new MapScene(regions);
+        made.canvas.className = 'absolute inset-0 w-full h-full';
+        made.canvas.setAttribute('aria-hidden', 'true');
+        made.onFrame = () => redraw((n) => n + 1);
+        made.resize(host.clientWidth, host.clientHeight, Math.min(2, window.devicePixelRatio));
+        host.append(made.canvas);
+        setScene(made);
+      })
+      .catch((err) => {
+        console.warn('Showing the flat map:', err);
+        if (active) setFlat(true);
+      });
+    return () => {
+      active = false;
+      made?.dispose();
+      setScene(null);
+    };
+  }, [regions]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const update = () => setSize({ width: el.clientWidth || 1, height: el.clientHeight || 1 });
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    scene?.resize(size.width, size.height, Math.min(2, window.devicePixelRatio), insetLeft);
+    redraw((n) => n + 1);
+  }, [scene, size, insetLeft]);
+
+  useLayoutEffect(() => scene?.setView(transform), [scene, transform]);
 
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const gestureRef = useRef<{
@@ -110,6 +167,7 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
       const svg = svgRef.current;
       if (!svg) return { x: viewBoxWidth / 2, y: viewBoxHeight / 2 };
       const rect = svg.getBoundingClientRect();
+      if (scene) return scene.unproject(clientX - rect.left, clientY - rect.top);
       if (rect.width === 0 || rect.height === 0) {
         return { x: viewBoxWidth / 2, y: viewBoxHeight / 2 };
       }
@@ -125,8 +183,14 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
         y: (clientY - rect.top - offsetY) / fitScale,
       };
     },
-    [viewBoxWidth, viewBoxHeight]
+    [scene, viewBoxWidth, viewBoxHeight]
   );
+
+  const regionAt = (e: React.PointerEvent): string | null => {
+    const id = (e.target as Element).getAttribute('data-region-id');
+    const rect = svgRef.current?.getBoundingClientRect();
+    return id ?? (scene && rect ? scene.pick(e.clientX - rect.left, e.clientY - rect.top) : null);
+  };
 
   const zoomAtSvgPoint = useCallback(
     (nextScale: number, anchorX: number, anchorY: number) => {
@@ -148,9 +212,14 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
     const el = containerRef.current;
     if (!el) return;
     const handleWheel = (e: WheelEvent) => {
+      // A trackpad pinch arrives as a wheel with Ctrl held
+      const pinch = e.ctrlKey || e.metaKey;
+      const { left, top } = el.getBoundingClientRect();
+      if (!pinch && scene && !scene.isNear(e.clientX - left, e.clientY - top)) return;
       e.preventDefault();
       const pt = clientToSvgPoint(e.clientX, e.clientY);
-      const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+      // Follows how far the wheel or fingers moved, so a light touch zooms only a little
+      const factor = Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * (pinch ? 0.012 : 0.003));
       setTransform((prev) => {
         const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, prev.scale * factor));
         if (nextScale <= 1.001) return { scale: 1, tx: 0, ty: 0 };
@@ -160,15 +229,24 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
         return clampTransform(nextScale, nextTx, nextTy);
       });
     };
+    // Two fingers are always a pinch on the map, never a page scroll
+    const handleTouch = (e: TouchEvent) => {
+      if (e.touches.length > 1 && e.cancelable) e.preventDefault();
+    };
     el.addEventListener('wheel', handleWheel, { passive: false });
-    return () => el.removeEventListener('wheel', handleWheel);
-  }, [clientToSvgPoint, clampTransform]);
+    el.addEventListener('touchstart', handleTouch, { passive: false });
+    el.addEventListener('touchmove', handleTouch, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', handleWheel);
+      el.removeEventListener('touchstart', handleTouch);
+      el.removeEventListener('touchmove', handleTouch);
+    };
+  }, [scene, clientToSvgPoint, clampTransform]);
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     // Capture the tapped region on pointerDown BEFORE setPointerCapture retargets events to <svg>
-    const initialTarget = e.target as Element | null;
-    const downRegionId = initialTarget?.getAttribute('data-region-id') ?? null;
+    const downRegionId = regionAt(e);
 
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -213,7 +291,10 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!pointersRef.current.has(e.pointerId)) return;
+    if (!pointersRef.current.has(e.pointerId)) {
+      if (e.pointerType === 'mouse') setHoveredId(regionAt(e));
+      return;
+    }
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gestureRef.current;
     if (!g) return;
@@ -252,13 +333,14 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
 
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
     const g = gestureRef.current;
+    // The browser took over to scroll the page: not a tap
+    if (g && e.type === 'pointercancel') g.moved = true;
     pointersRef.current.delete(e.pointerId);
 
     if (pointersRef.current.size === 0) {
       if (g && !g.moved && !g.wasPinch) {
         // Use downRegionId captured before pointerCapture (reliable on mobile touch!)
-        const target = e.target as Element | null;
-        const regionId = g.downRegionId ?? target?.getAttribute('data-region-id') ?? null;
+        const regionId = g.downRegionId;
         if (regionId) {
           const found = regions.find((r) => r.id === regionId);
           if (found) {
@@ -367,25 +449,18 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
     const el = containerRef.current;
     if (!el || mode !== 'national' || typeof ResizeObserver === 'undefined') return;
     const update = () => {
-      const { width, height } = el.getBoundingClientRect();
-      if (width <= 0 || height <= 0) return;
-      const fit = Math.min(width / viewBoxWidth, height / viewBoxHeight);
-      const offX = (width - viewBoxWidth * fit) / 2;
-      const offY = (height - viewBoxHeight * fit) / 2;
-      // Zoom buttons: 40px wide, 80px tall, 12px from the right and bottom edges, plus breathing room
-      const toSvg = (px: number, off: number) => Math.round(((px - off) / fit) * 2) / 2;
-      setControlsArea({
-        minX: toSvg(width - 12 - 40 - 8, offX),
-        maxX: toSvg(width, offX),
-        minY: toSvg(height - 12 - 80 - 8, offY),
-        maxY: toSvg(height, offY),
-      });
+      const { left, top, width } = el.getBoundingClientRect();
+      if (width <= 0) return;
+      // Zoom buttons: 40px wide, 80px tall, 12px from the top right corner, plus breathing room
+      const from = clientToSvgPoint(left + width - 60, top);
+      const to = clientToSvgPoint(left + width, top + 100);
+      setControlsArea({ minX: from.x, maxX: to.x, minY: from.y, maxY: to.y });
     };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [mode, viewBoxWidth, viewBoxHeight]);
+  }, [mode, clientToSvgPoint, size]);
 
   const allLabels = useMemo(
     () =>
@@ -435,16 +510,50 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
 
   const baseStroke = mode === 'national' ? 0.9 : 1.05;
   const dynamicStroke = baseStroke / Math.pow(transform.scale, 0.72);
-  const selectedStroke = (mode === 'national' ? 2.1 : 2.3) / Math.pow(transform.scale, 0.72);
+  /** Heights shrink on screen while zooming in, like the lines do. */
+  const depth = 1 / Math.pow(transform.scale, 0.72);
+  const outline = useMemo(() => roughOutline(regions), [regions]);
+  const liftOf = (id: string) => ((regionStyleMap.get(id)?.raised ? 5 : 0) + (hoveredId === id ? 4 : 0)) * depth;
+
+  const reduceMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches, []);
+  const shownRef = useRef<MapScene | null>(null);
+  useLayoutEffect(() => {
+    if (!scene) return;
+    const first = shownRef.current !== scene;
+    shownRef.current = scene;
+    scene.setStyles(regionStyleMap, hoveredId, !reduceMotion && !first);
+    if (first && !reduceMotion) scene.start();
+    redraw((n) => n + 1);
+  }, [scene, regionStyleMap, hoveredId, reduceMotion]);
+
+  /** Where a map point is drawn, and the size of one map unit there. Names stand on the place they belong to. */
+  const at = (x: number, y: number, id?: string) =>
+    scene
+      ? scene.labelSpot(x, y, id ?? '', transform)
+      : {
+          x: transform.tx + x * transform.scale,
+          y: transform.ty + (y - (id ? liftOf(id) : 0)) * transform.scale,
+          k: transform.scale,
+        };
+  const outlineOf = (region: ProjectedRegion) =>
+    region.pathD.replace(/(-?[\d.]+),(-?[\d.]+)/g, (_, x, y) => {
+      const p = scene ? scene.project(Number(x), Number(y), scene.heightOf(region.id), transform) : at(Number(x), Number(y), region.id);
+      return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+    });
+  const place = (p: { x: number; y: number; k: number }) => `translate(${p.x}, ${p.y}) scale(${p.k})`;
+  const selectedStroke = (mode === 'national' ? 2.1 : 2.3) * Math.pow(transform.scale, 0.28);
 
   return (
     <div
       ref={containerRef}
-      className={`relative w-full h-full overflow-hidden select-none touch-none ${className}`}
+      className={`relative w-full h-full overflow-hidden select-none ${className}`}
+      // One finger scrolls the page until the map is zoomed in, then it moves the map
+      style={{ touchAction: transform.scale > 1.001 ? 'none' : 'pan-y' }}
     >
+      <div ref={hostRef} className={`absolute inset-0 ${transform.scale > 1.01 ? 'soft-edges' : ''}`} />
       <svg
         ref={svgRef}
-        viewBox={`0 0 ${viewBoxWidth} ${viewBoxHeight}`}
+        viewBox={scene ? `0 0 ${size.width} ${size.height}` : `0 0 ${viewBoxWidth} ${viewBoxHeight}`}
         preserveAspectRatio="xMidYMid meet"
         role="img"
         aria-label={ariaLabel}
@@ -452,58 +561,114 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className={`map-svg w-full h-full block ${
+        onPointerLeave={() => setHoveredId(null)}
+        style={flat && insetLeft ? { marginLeft: insetLeft, width: `calc(100% - ${insetLeft}px)` } : undefined}
+        className={`map-svg relative w-full h-full block ${
           transform.scale > 1.01 ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
         }`}
       >
+        {flat && (
         <g transform={`translate(${transform.tx}, ${transform.ty}) scale(${transform.scale})`}>
+          {/* The whole land stands on the map: a soft shadow, then its edge from the ground up */}
+          <g pointerEvents="none" strokeLinejoin="round">
+            {[9, 5, 1].map((blur, i) => (
+              <path
+                key={blur}
+                d={outline}
+                transform={`translate(${(4 - i) * depth}, ${(12 - i * 2) * depth})`}
+                fill={MAP_COLORS.shadow}
+                stroke={MAP_COLORS.shadow}
+                strokeWidth={blur * depth}
+                opacity={0.07}
+              />
+            ))}
+            {MAP_COLORS.walls.map((color, i) => (
+              <path
+                key={color}
+                d={outline}
+                transform={`translate(0, ${(6 - i * 2) * depth})`}
+                fill={color}
+                stroke={color}
+                strokeWidth={dynamicStroke + 0.6 * depth}
+              />
+            ))}
+          </g>
+
           {/* Base polygon layer */}
           {regions.map((region) => {
             const style = regionStyleMap.get(region.id) ?? {
               fill: MAP_COLORS.unvisitedFill,
               isDark: false,
             };
-            const isHovered = hoveredId === region.id;
-            const isSelected = selectedId === region.id;
-
             return (
               <path
                 key={region.id}
                 data-region-id={region.id}
                 d={region.pathD}
                 fill={style.fill}
-                fillOpacity={isHovered && !isSelected ? 0.86 : 1}
                 stroke={MAP_COLORS.strokeLight}
                 strokeWidth={dynamicStroke}
                 strokeLinejoin="round"
                 strokeLinecap="round"
-                onPointerEnter={(ev) => {
-                  if (ev.pointerType === 'mouse') setHoveredId(region.id);
-                }}
-                onPointerLeave={() =>
-                  setHoveredId((curr) => (curr === region.id ? null : curr))
-                }
-                className="transition-[fill,fill-opacity] duration-150"
+                className="transition-[fill] duration-150"
               />
             );
           })}
 
+          {/* Visited places, and the one pointed at, stand up like buttons */}
+          {regions.map((region) => {
+            const lift = liftOf(region.id);
+            if (!lift) return null;
+            const style = regionStyleMap.get(region.id)!;
+            const wall = style.raised ?? MAP_COLORS.walls[1];
+            return (
+              <g key={region.id} strokeLinejoin="round">
+                <path d={region.pathD} transform={`translate(${2.5 * depth}, ${3.5 * depth})`} fill={MAP_COLORS.shadow} opacity={0.16} pointerEvents="none" />
+                {[0, 0.5].map((part) => (
+                  <path
+                    key={part}
+                    data-region-id={region.id}
+                    d={region.pathD}
+                    transform={`translate(0, ${-lift * part})`}
+                    fill={wall}
+                    stroke={wall}
+                    strokeWidth={dynamicStroke}
+                  />
+                ))}
+                <path
+                  data-region-id={region.id}
+                  d={region.pathD}
+                  fill={style.fill}
+                  stroke={style.raised ? '#FFFFFF' : MAP_COLORS.strokeLight}
+                  strokeWidth={dynamicStroke}
+                  className="map-lifted"
+                  style={{ transform: `translateY(${-lift}px)` }}
+                />
+              </g>
+            );
+          })}
+
+        </g>
+        )}
+
+        {(scene || flat) && (
+        <g opacity={scene ? Math.max(0, scene.intro * 2.5 - 1.5) : 1}>
           {/* Subtle warm memory pin indicator for districts/states that have saved notes */}
           {notedIds &&
             regions.map((region) => {
               if (!notedIds[region.id] || region.anchor.maxRadius < 3) return null;
               const style = regionStyleMap.get(region.id);
-              const dotR = Math.max(2.2, Math.min(3.4, 3.0 / Math.pow(transform.scale, 0.7)));
-              const offsetY = showNames ? -Math.min(region.anchor.maxRadius * 0.45, 9 / transform.scale) : 0;
+              const p = at(region.anchor.x, region.anchor.y, region.id);
+              const offsetY = showNames ? -Math.min(region.anchor.maxRadius * 0.45 * p.k, 11) : 0;
               return (
                 <circle
                   key={`note-${region.id}`}
-                  cx={region.anchor.x}
-                  cy={region.anchor.y + offsetY}
-                  r={dotR}
+                  cx={p.x}
+                  cy={p.y + offsetY}
+                  r={3.6}
                   fill="#F59E0B"
                   stroke={style?.isDark ? '#0B3D24' : '#FFFFFF'}
-                  strokeWidth={dotR * 0.45}
+                  strokeWidth={1.6}
                   pointerEvents="none"
                 />
               );
@@ -512,7 +677,7 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
           {/* Highlighted overlay border */}
           {highlightedRegion && (
             <path
-              d={highlightedRegion.pathD}
+              d={outlineOf(highlightedRegion)}
               fill="none"
               stroke={selectedBorderColor}
               strokeWidth={selectedStroke * 0.9}
@@ -525,7 +690,7 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
           {/* Active/selected region border */}
           {selectedRegion && (
             <path
-              d={selectedRegion.pathD}
+              d={outlineOf(selectedRegion)}
               fill="none"
               stroke={selectedBorderColor}
               strokeWidth={selectedStroke}
@@ -543,14 +708,13 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
                 const isDark = style?.isDark ?? false;
                 const fill = isDark ? MAP_COLORS.labelLight : MAP_COLORS.labelDark;
                 const lineHeight = lbl.fontSize * 1.16;
-                const startY = lbl.y - ((lbl.lines.length - 1) * lineHeight) / 2;
+                const startY = -((lbl.lines.length - 1) * lineHeight) / 2;
 
                 return (
                   <text
                     key={lbl.id}
                     data-label-id={lbl.id}
-                    transform={lbl.rotated ? `rotate(-90 ${lbl.x} ${lbl.y})` : undefined}
-                    x={lbl.x}
+                    transform={`${place(at(lbl.x, lbl.y, lbl.id))}${lbl.rotated ? ' rotate(-90)' : ''}`}
                     y={startY}
                     textAnchor="middle"
                     dominantBaseline="central"
@@ -563,7 +727,7 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
                     }}
                   >
                     {lbl.lines.map((line, idx) => (
-                      <tspan key={idx} x={lbl.x} dy={idx === 0 ? 0 : lineHeight}>
+                      <tspan key={idx} x={0} dy={idx === 0 ? 0 : lineHeight}>
                         {line}
                       </tspan>
                     ))}
@@ -576,65 +740,67 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
           {/* Callouts for places too small to hold a name: dot, leader line and name outside */}
           {showNames && callouts.length > 0 && (
             <g pointerEvents="none">
-              {callouts.map((c) => (
-                <g key={`callout-${c.id}`} data-callout-id={c.id}>
-                  <line
-                    x1={c.targetX}
-                    y1={c.targetY}
-                    x2={c.textAnchor === 'start' ? c.labelX - 1.5 / labelZoomBucket : c.labelX + 1.5 / labelZoomBucket}
-                    y2={c.labelY}
-                    stroke="#55605A"
-                    strokeWidth={0.7 / labelZoomBucket}
-                  />
-                  <circle
-                    cx={c.targetX}
-                    cy={c.targetY}
-                    r={2 / labelZoomBucket}
-                    fill={MAP_COLORS.labelDark}
-                    stroke="#FFFFFF"
-                    strokeWidth={0.8 / labelZoomBucket}
-                  />
-                  <text
-                    x={c.labelX}
-                    y={c.labelY}
-                    textAnchor={c.textAnchor}
-                    dominantBaseline="central"
-                    fontSize={c.fontSize}
-                    fontWeight={600}
-                    fill={MAP_COLORS.labelDark}
-                    stroke="#FFFFFF"
-                    strokeWidth={2.4 / labelZoomBucket}
-                    paintOrder="stroke"
-                    strokeLinejoin="round"
-                    style={{ fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif' }}
-                  >
-                    {c.text}
-                  </text>
-                </g>
-              ))}
+              {callouts.map((c) => {
+                const from = at(c.targetX, c.targetY, c.id);
+                const to = at(c.labelX, c.labelY);
+                const unit = to.k / labelZoomBucket;
+                return (
+                  <g key={`callout-${c.id}`} data-callout-id={c.id}>
+                    <line
+                      x1={from.x}
+                      y1={from.y}
+                      x2={to.x + (c.textAnchor === 'start' ? -1.5 : 1.5) * unit}
+                      y2={to.y}
+                      stroke="#33504F"
+                      strokeWidth={0.8 * unit}
+                    />
+                    <circle cx={from.x} cy={from.y} r={2 * unit} fill={MAP_COLORS.labelDark} stroke="#FFFFFF" strokeWidth={0.8 * unit} />
+                    <text
+                      x={to.x}
+                      y={to.y}
+                      textAnchor={c.textAnchor}
+                      dominantBaseline="central"
+                      fontSize={c.fontSize * to.k}
+                      fontWeight={600}
+                      fill={MAP_COLORS.labelDark}
+                      stroke="#FFFFFF"
+                      strokeWidth={2.4 * unit}
+                      paintOrder="stroke"
+                      strokeLinejoin="round"
+                      style={{ fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif' }}
+                    >
+                      {c.text}
+                    </text>
+                  </g>
+                );
+              })}
             </g>
           )}
 
           {/* Enlarged invisible tap areas: the dot, its surroundings and the callout name all toggle the place */}
           {callouts.length > 0 && (
             <g>
-              {callouts.map((c) => (
-                <circle
-                  key={`tap-${c.id}`}
-                  data-region-id={c.id}
-                  cx={c.targetX}
-                  cy={c.targetY}
-                  r={TINY_TAP_RADIUS / labelZoomBucket}
-                  fill="transparent"
-                />
-              ))}
+              {callouts.map((c) => {
+                const p = at(c.targetX, c.targetY, c.id);
+                return (
+                  <circle
+                    key={`tap-${c.id}`}
+                    data-region-id={c.id}
+                    cx={p.x}
+                    cy={p.y}
+                    r={(TINY_TAP_RADIUS * p.k) / labelZoomBucket}
+                    fill="transparent"
+                  />
+                );
+              })}
               {showNames &&
                 callouts.map((c) => (
                   <rect
                     key={`tap-label-${c.id}`}
                     data-region-id={c.id}
-                    x={c.hitBox.x}
-                    y={c.hitBox.y}
+                    transform={place(at(c.labelX, c.labelY))}
+                    x={c.hitBox.x - c.labelX}
+                    y={c.hitBox.y - c.labelY}
                     width={c.hitBox.width}
                     height={c.hitBox.height}
                     fill="transparent"
@@ -643,10 +809,11 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
             </g>
           )}
         </g>
+        )}
       </svg>
 
       {/* Subtle floating zoom controls */}
-      <div className="absolute right-3 bottom-3 flex flex-col gap-1.5 z-10">
+      <div className="absolute right-3 top-3 flex flex-col-reverse gap-1.5 z-10">
         {transform.scale > 1.05 && (
           <button
             type="button"
@@ -683,7 +850,7 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
       </div>
 
       {transform.scale > 1.05 && (
-        <div className="pointer-events-none absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-white/85 backdrop-blur-sm border border-[#E2E6E1] text-[11px] font-mono tabular-nums text-[#525E57]">
+        <div style={{ left: insetLeft + 12 }} className="pointer-events-none absolute top-3 px-2.5 py-1 rounded-lg bg-white/85 backdrop-blur-sm border border-[#E2E6E1] text-[11px] font-mono tabular-nums text-[#525E57]">
           {transform.scale.toFixed(1)}×
         </div>
       )}

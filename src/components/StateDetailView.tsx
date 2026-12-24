@@ -59,6 +59,7 @@ export const StateDetailView: React.FC<StateDetailViewProps> = ({
     [districts]
   );
 
+
   const [activeDistrictId, setActiveDistrictId] = useState<string>(
     () => districts[0]?.properties.id ?? ''
   );
@@ -160,9 +161,10 @@ export const StateDetailView: React.FC<StateDetailViewProps> = ({
       return {
         fill: isVisited ? theme.primary : MAP_COLORS.unvisitedFill,
         isDark: isVisited,
+        raised: isVisited ? theme.choropleth[5].fill : undefined,
       };
     },
-    [visitedDistricts, theme.primary]
+    [visitedDistricts, theme]
   );
 
   const handleDistrictTap = useCallback(
@@ -212,7 +214,7 @@ export const StateDetailView: React.FC<StateDetailViewProps> = ({
   const effectiveStateVisited = isStateVisited || visitedCount > 0;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F7F5] text-[#111915]">
+    <div className="min-h-screen flex flex-col map-page text-[#111915]">
       {/* Sticky State Detail Header */}
       <header className="sticky top-0 z-30 bg-[#F6F7F5]/94 backdrop-blur-md border-b border-[#E2E6E1]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-15 flex items-center justify-between gap-3">
@@ -326,7 +328,7 @@ export const StateDetailView: React.FC<StateDetailViewProps> = ({
               </div>
             </div>
 
-            <div className="relative h-[410px] sm:h-[520px] lg:h-[600px] bg-white rounded-3xl border border-[#E2E6E1] overflow-hidden shadow-2xs">
+            <div className="relative h-[410px] sm:h-[520px] lg:h-[600px] overflow-hidden">
               <ZoomableMapCanvas
                 regions={projectedDistricts}
                 viewBoxWidth={STATE_VB_W}

@@ -23,15 +23,10 @@
   }
 }
 
-/* As large as fits, while on phones the list below stays in view */
+/* Phones: as large as fits, while the list below stays in view */
 .trip-preview {
-  width: min(100%, calc((100svh - 330px) * var(--ratio)));
-  min-width: min(100%, 210px);
-}
-@media (min-width: 48rem) {
-  .trip-preview {
-    width: min(100%, calc((100svh - 170px) * var(--ratio)));
-  }
+  width: min(100%, calc((100svh - 375px) * var(--ratio)));
+  min-width: min(100%, 200px);
 }
 
 /* Sliders: quiet track, thumb in the current text colour */
@@ -75,6 +70,32 @@ svg.map-svg text {
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* Places on the map rise like buttons */
+.map-lifted {
+  transition: transform 160ms ease-out, fill 150ms;
+}
+@starting-style {
+  .map-lifted {
+    transform: none !important;
+  }
+}
+
+/* The trip page's warm cream, for the map to stand in front of */
+.map-page {
+  background: #fff0d2;
+}
+/* Zoomed in, the map fades out instead of being cut off */
+.soft-edges {
+  mask-image: linear-gradient(to right, transparent, #000 4%, #000 96%, transparent),
+    linear-gradient(to bottom, transparent, #000 4%, #000 96%, transparent);
+  mask-composite: intersect;
+}
+
+/* A quick double tap marks two places; it must not zoom the page */
+html {
+  touch-action: manipulation;
 }
 
 /* Custom subtle scrollbars for district lists */

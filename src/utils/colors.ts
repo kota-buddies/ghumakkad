@@ -1,11 +1,16 @@
 import type { MapColorKey } from '../types/map';
 
+/** My map: a white India on a bright page, so the one strong colour is where you've been. */
 export const MAP_COLORS = {
-  unvisitedFill: '#E5E8E3',
-  unvisitedHover: '#D6DDD4',
-  strokeLight: '#FFFFFF',
+  unvisitedFill: '#FFFFFF',
+  strokeLight: '#D9C8A8',
+  /** The sides of the raised land */
+  side: '#E2CDA6',
+  /** The same on the flat map, from the ground up */
+  walls: ['#C9AF80', '#D9C296', '#E8D6B2'],
+  shadow: '#5A3A14',
   strokeSelected: '#111915',
-  labelDark: '#1C2620',
+  labelDark: '#17302F',
   labelLight: '#FFFFFF',
 } as const;
 
@@ -26,9 +31,8 @@ export interface MapColorTheme {
   softBorder: string;
   /** 6-stop sequential intensity scale for By district mode (0%, 1-24%, 25-49%, 50-74%, 75-99%, 100%) */
   choropleth: ChoroplethStop[];
-  /** Share Card fills tuned against the deep plum-to-terracotta sunset canvas */
+  /** A brighter version for dark backgrounds */
   shareVisited: string;
-  shareChoropleth: Array<{ minRatio: number; fill: string; isDark: boolean }>;
 }
 
 export const MAP_COLOR_THEMES: Record<MapColorKey, MapColorTheme> = {
@@ -41,48 +45,32 @@ export const MAP_COLOR_THEMES: Record<MapColorKey, MapColorTheme> = {
     softBg: '#FFF4EC',
     softBorder: '#F7CEB0',
     choropleth: [
-      { minRatio: 0, fill: '#E5E8E3', isDark: false, label: '0%' },
-      { minRatio: 0.0001, fill: '#FDE0C7', isDark: false, label: '1–24%' },
+      { minRatio: 0, fill: '#FFFFFF', isDark: false, label: '0%' },
+      { minRatio: 0.0001, fill: '#FBCB9F', isDark: false, label: '1–24%' },
       { minRatio: 0.25, fill: '#F9B47E', isDark: false, label: '25–49%' },
       { minRatio: 0.5, fill: '#F08234', isDark: true, label: '50–74%' },
       { minRatio: 0.75, fill: '#D95D14', isDark: true, label: '75–99%' },
       { minRatio: 1, fill: '#A8410B', isDark: true, label: '100%' },
     ],
     shareVisited: '#EC6C1E',
-    shareChoropleth: [
-      { minRatio: 0, fill: '#423B52', isDark: true },
-      { minRatio: 0.0001, fill: '#8E3E3B', isDark: true },
-      { minRatio: 0.25, fill: '#C45328', isDark: true },
-      { minRatio: 0.5, fill: '#EC6C1E', isDark: true },
-      { minRatio: 0.75, fill: '#F78428', isDark: true },
-      { minRatio: 1, fill: '#FFB24A', isDark: false },
-    ],
   },
   emerald: {
     key: 'emerald',
     label: 'Forest Emerald',
-    primary: '#16804D',
-    primaryHover: '#11683E',
-    selectedBorder: '#0B3D24',
-    softBg: '#EEF8F2',
-    softBorder: '#B7DFC7',
+    primary: '#079169',
+    primaryHover: '#067856',
+    selectedBorder: '#04503A',
+    softBg: '#E8FAF3',
+    softBorder: '#A6E6CF',
     choropleth: [
-      { minRatio: 0, fill: '#E5E8E3', isDark: false, label: '0%' },
-      { minRatio: 0.0001, fill: '#C9EAD5', isDark: false, label: '1–24%' },
-      { minRatio: 0.25, fill: '#86CEA2', isDark: false, label: '25–49%' },
-      { minRatio: 0.5, fill: '#339D66', isDark: true, label: '50–74%' },
-      { minRatio: 0.75, fill: '#177E4B', isDark: true, label: '75–99%' },
-      { minRatio: 1, fill: '#0E5A35', isDark: true, label: '100%' },
+      { minRatio: 0, fill: '#FFFFFF', isDark: false, label: '0%' },
+      { minRatio: 0.0001, fill: '#C4F0E0', isDark: false, label: '1–24%' },
+      { minRatio: 0.25, fill: '#7EDDBB', isDark: false, label: '25–49%' },
+      { minRatio: 0.5, fill: '#2BB48A', isDark: true, label: '50–74%' },
+      { minRatio: 0.75, fill: '#079169', isDark: true, label: '75–99%' },
+      { minRatio: 1, fill: '#05634A', isDark: true, label: '100%' },
     ],
     shareVisited: '#22B56B',
-    shareChoropleth: [
-      { minRatio: 0, fill: '#423B52', isDark: true },
-      { minRatio: 0.0001, fill: '#2B5E54', isDark: true },
-      { minRatio: 0.25, fill: '#228761', isDark: true },
-      { minRatio: 0.5, fill: '#22B56B', isDark: true },
-      { minRatio: 0.75, fill: '#57D18F', isDark: false },
-      { minRatio: 1, fill: '#A2ECC2', isDark: false },
-    ],
   },
   cobalt: {
     key: 'cobalt',
@@ -93,7 +81,7 @@ export const MAP_COLOR_THEMES: Record<MapColorKey, MapColorTheme> = {
     softBg: '#EFF6FF',
     softBorder: '#BFDBFE',
     choropleth: [
-      { minRatio: 0, fill: '#E5E8E3', isDark: false, label: '0%' },
+      { minRatio: 0, fill: '#FFFFFF', isDark: false, label: '0%' },
       { minRatio: 0.0001, fill: '#DBEAFE', isDark: false, label: '1–24%' },
       { minRatio: 0.25, fill: '#93C5FD', isDark: false, label: '25–49%' },
       { minRatio: 0.5, fill: '#3B82F6', isDark: true, label: '50–74%' },
@@ -101,14 +89,6 @@ export const MAP_COLOR_THEMES: Record<MapColorKey, MapColorTheme> = {
       { minRatio: 1, fill: '#1E3A8A', isDark: true, label: '100%' },
     ],
     shareVisited: '#4B8BFF',
-    shareChoropleth: [
-      { minRatio: 0, fill: '#423B52', isDark: true },
-      { minRatio: 0.0001, fill: '#3E4C80', isDark: true },
-      { minRatio: 0.25, fill: '#3865B8', isDark: true },
-      { minRatio: 0.5, fill: '#4B8BFF', isDark: true },
-      { minRatio: 0.75, fill: '#7EB0FF', isDark: false },
-      { minRatio: 1, fill: '#BAD6FF', isDark: false },
-    ],
   },
   crimson: {
     key: 'crimson',
@@ -119,7 +99,7 @@ export const MAP_COLOR_THEMES: Record<MapColorKey, MapColorTheme> = {
     softBg: '#FFF1F3',
     softBorder: '#FAC4CC',
     choropleth: [
-      { minRatio: 0, fill: '#E5E8E3', isDark: false, label: '0%' },
+      { minRatio: 0, fill: '#FFFFFF', isDark: false, label: '0%' },
       { minRatio: 0.0001, fill: '#FCE0E4', isDark: false, label: '1–24%' },
       { minRatio: 0.25, fill: '#F4A3AE', isDark: false, label: '25–49%' },
       { minRatio: 0.5, fill: '#DE586B', isDark: true, label: '50–74%' },
@@ -127,14 +107,6 @@ export const MAP_COLOR_THEMES: Record<MapColorKey, MapColorTheme> = {
       { minRatio: 1, fill: '#881B2C', isDark: true, label: '100%' },
     ],
     shareVisited: '#F25C73',
-    shareChoropleth: [
-      { minRatio: 0, fill: '#423B52', isDark: true },
-      { minRatio: 0.0001, fill: '#7D374D', isDark: true },
-      { minRatio: 0.25, fill: '#B5405B', isDark: true },
-      { minRatio: 0.5, fill: '#F25C73', isDark: true },
-      { minRatio: 0.75, fill: '#FA8A9B', isDark: false },
-      { minRatio: 1, fill: '#FFC2CB', isDark: false },
-    ],
   },
   teal: {
     key: 'teal',
@@ -145,7 +117,7 @@ export const MAP_COLOR_THEMES: Record<MapColorKey, MapColorTheme> = {
     softBg: '#EFFBF9',
     softBorder: '#B2E4DE',
     choropleth: [
-      { minRatio: 0, fill: '#E5E8E3', isDark: false, label: '0%' },
+      { minRatio: 0, fill: '#FFFFFF', isDark: false, label: '0%' },
       { minRatio: 0.0001, fill: '#CCFBF1', isDark: false, label: '1–24%' },
       { minRatio: 0.25, fill: '#7CE3D4', isDark: false, label: '25–49%' },
       { minRatio: 0.5, fill: '#1FA396', isDark: true, label: '50–74%' },
@@ -153,14 +125,6 @@ export const MAP_COLOR_THEMES: Record<MapColorKey, MapColorTheme> = {
       { minRatio: 1, fill: '#11504C', isDark: true, label: '100%' },
     ],
     shareVisited: '#1CC6B6',
-    shareChoropleth: [
-      { minRatio: 0, fill: '#423B52', isDark: true },
-      { minRatio: 0.0001, fill: '#2B5B63', isDark: true },
-      { minRatio: 0.25, fill: '#1D8B89', isDark: true },
-      { minRatio: 0.5, fill: '#1CC6B6', isDark: false },
-      { minRatio: 0.75, fill: '#6AE0D4', isDark: false },
-      { minRatio: 1, fill: '#B3F2EC', isDark: false },
-    ],
   },
   violet: {
     key: 'violet',
@@ -171,7 +135,7 @@ export const MAP_COLOR_THEMES: Record<MapColorKey, MapColorTheme> = {
     softBg: '#F5F3FF',
     softBorder: '#DDD6FE',
     choropleth: [
-      { minRatio: 0, fill: '#E5E8E3', isDark: false, label: '0%' },
+      { minRatio: 0, fill: '#FFFFFF', isDark: false, label: '0%' },
       { minRatio: 0.0001, fill: '#EDE9FE', isDark: false, label: '1–24%' },
       { minRatio: 0.25, fill: '#C4B5FD', isDark: false, label: '25–49%' },
       { minRatio: 0.5, fill: '#8B5CF6', isDark: true, label: '50–74%' },
@@ -179,14 +143,6 @@ export const MAP_COLOR_THEMES: Record<MapColorKey, MapColorTheme> = {
       { minRatio: 1, fill: '#4C1D95', isDark: true, label: '100%' },
     ],
     shareVisited: '#A678FF',
-    shareChoropleth: [
-      { minRatio: 0, fill: '#423B52', isDark: true },
-      { minRatio: 0.0001, fill: '#5B3F85', isDark: true },
-      { minRatio: 0.25, fill: '#7D54C4', isDark: true },
-      { minRatio: 0.5, fill: '#A678FF', isDark: false },
-      { minRatio: 0.75, fill: '#C6A8FF', isDark: false },
-      { minRatio: 1, fill: '#E3D4FF', isDark: false },
-    ],
   },
 };
 
@@ -220,32 +176,4 @@ export function getDistrictCoverageStyle(
     }
   }
   return { fill: theme.choropleth[1].fill, isDark: theme.choropleth[1].isDark };
-}
-
-export function getShareCardFill(
-  layerMode: 'state' | 'district',
-  isStateVisited: boolean,
-  visitedDistrictCount: number,
-  totalDistrictCount: number,
-  colorKey: MapColorKey
-): { fill: string; isDark: boolean } {
-  const theme = getMapTheme(colorKey);
-  if (layerMode === 'state') {
-    return isStateVisited
-      ? { fill: theme.shareVisited, isDark: true }
-      : { fill: '#423B52', isDark: true };
-  }
-  if (totalDistrictCount <= 0 || visitedDistrictCount <= 0) {
-    return { fill: theme.shareChoropleth[0].fill, isDark: theme.shareChoropleth[0].isDark };
-  }
-  const ratio = visitedDistrictCount / totalDistrictCount;
-  for (let i = theme.shareChoropleth.length - 1; i >= 1; i--) {
-    if (ratio >= theme.shareChoropleth[i].minRatio) {
-      return {
-        fill: theme.shareChoropleth[i].fill,
-        isDark: theme.shareChoropleth[i].isDark,
-      };
-    }
-  }
-  return { fill: theme.shareChoropleth[1].fill, isDark: theme.shareChoropleth[1].isDark };
 }

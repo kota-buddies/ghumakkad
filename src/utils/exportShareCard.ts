@@ -1,228 +1,155 @@
-import type { MapColorKey, MapLayerMode, ProjectedRegion, UserProfile } from '../types/map';
-import { getShareCardFill } from './colors';
-import { computeVisibleLabels } from './indiaMapData';
+import type { ProjectedRegion } from '../types/map';
+import { MAP_COLORS } from './colors';
+import { computeVisibleLabels, roughOutline } from './indiaMapData';
+import { MapScene } from './mapScene';
 
-export interface ShareCardRenderParams {
-  projectedStates: ProjectedRegion[];
-  viewBoxWidth: number;
-  viewBoxHeight: number;
-  layerMode: MapLayerMode;
-  mapColor: MapColorKey;
+export const CARD_W = 1080;
+export const CARD_H = 1920;
+/** The map is laid out in this box, then enlarged onto the card. */
+export const CARD_MAP_W = 480;
+export const CARD_MAP_H = 540;
+export const CARD_MAP_PADDING = 12;
+const MAP_SCALE = 1.86;
+const MAP_X = (CARD_W - CARD_MAP_W * MAP_SCALE) / 2;
+const MAP_Y = 215;
+/** The 3D map's square on the card. */
+const SCENE_Y = 190;
+const SCENE_H = 1060;
+
+/** How far visited places stand above the rest. */
+const RAISED = 4;
+
+const INK = '#111915';
+const DISPLAY = '"Bricolage Grotesque", system-ui, sans-serif';
+const TEXT = '"Plus Jakarta Sans", system-ui, sans-serif';
+
+export interface ShareCardParams {
+  regions: ProjectedRegion[];
+  styleOf: (regionId: string) => { fill: string; isDark: boolean; raised?: string };
   showNames: boolean;
-  visitedStates: Record<string, boolean>;
-  districtCountsByState: Record<string, { visited: number; total: number }>;
-  visitedStatesCount: number;
-  statesCoveredByDistrictsCount: number;
-  totalStates: number;
-  visitedDistrictsCount: number;
-  totalDistricts: number;
-  profile: UserProfile;
-  datasetYearLabel: string;
+  /** The traveller's name, or empty. */
+  name: string;
+  percent: number;
+  /** For example "of India's districts visited". */
+  caption: string;
+  stats: Array<[value: number, label: string]>;
+  accent: string;
 }
 
-function escapeXml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
+function drawLabels(
+  c: CanvasRenderingContext2D,
+  p: ShareCardParams,
+  at: (x: number, y: number, id: string) => { x: number; y: number; k: number }
+) {
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  for (const label of computeVisibleLabels(p.regions, { zoom: 1, mode: 'share-card' })) {
+    const { x, y, k } = at(label.x, label.y, label.id);
+    const size = label.fontSize * k;
+    c.fillStyle = p.styleOf(label.id).isDark ? MAP_COLORS.labelLight : MAP_COLORS.labelDark;
+    c.font = `${label.isCode ? 700 : 600} ${size}px ${TEXT}`;
+    label.lines.forEach((line, i) => c.fillText(line, x, y + (i - (label.lines.length - 1) / 2) * size * 1.16));
+  }
 }
 
-function buildMiniMapSvgString(params: ShareCardRenderParams): string {
-  const {
-    projectedStates,
-    viewBoxWidth,
-    viewBoxHeight,
-    layerMode,
-    mapColor,
-    showNames,
-    visitedStates,
-    districtCountsByState,
-  } = params;
-
-  const styleById = new Map<string, { fill: string; isDark: boolean }>();
-  const pathParts: string[] = [];
-
-  for (const r of projectedStates) {
-    const counts = districtCountsByState[r.id] ?? { visited: 0, total: 0 };
-    const style = getShareCardFill(
-      layerMode,
-      Boolean(visitedStates[r.id]),
-      counts.visited,
-      counts.total,
-      mapColor
-    );
-    styleById.set(r.id, style);
-    pathParts.push(
-      `<path d="${r.pathD}" fill="${style.fill}" stroke="rgba(255,255,255,0.22)" stroke-width="0.95" stroke-linejoin="round" stroke-linecap="round" />`
-    );
-  }
-
-  const labelParts: string[] = [];
-  if (showNames) {
-    const labels = computeVisibleLabels(projectedStates, { zoom: 1, mode: 'share-card' });
-    for (const lbl of labels) {
-      const style = styleById.get(lbl.id);
-      const textFill = style?.isDark ? 'rgba(255,255,255,0.92)' : '#1E1418';
-      const lineHeight = lbl.fontSize * 1.16;
-      const startY = lbl.y - ((lbl.lines.length - 1) * lineHeight) / 2;
-      const tspans = lbl.lines
-        .map(
-          (line, idx) =>
-            `<tspan x="${lbl.x.toFixed(2)}" dy="${idx === 0 ? 0 : lineHeight.toFixed(2)}">${escapeXml(line)}</tspan>`
-        )
-        .join('');
-      labelParts.push(
-        `<text x="${lbl.x.toFixed(2)}" y="${startY.toFixed(2)}" text-anchor="middle" dominant-baseline="central" fill="${textFill}" font-size="${lbl.fontSize.toFixed(2)}" font-weight="${lbl.isCode ? 700 : 600}" font-family="Plus Jakarta Sans, system-ui, sans-serif">${tspans}</text>`
-      );
-    }
-  }
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${viewBoxWidth * 2}" height="${viewBoxHeight * 2}" viewBox="0 0 ${viewBoxWidth} ${viewBoxHeight}">${pathParts.join('')}${labelParts.join('')}</svg>`;
-}
-
-/**
- * Renders a crisp 1080×1920 (9:16) Instagram Story PNG Blob.
- * Strictly synchronous with the active layer:
- * - By state: shows ONLY states (never mixes in district counts).
- * - By district: shows districts AND the synced state count (states with >= 1 visited district).
- */
-export async function renderShareCardToBlob(params: ShareCardRenderParams): Promise<Blob> {
-  if (document.fonts?.ready) {
-    await document.fonts.ready;
-  }
-
-  const W = 1080;
-  const H = 1920;
-  const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context unavailable');
-
-  // 1. Deep velvety plum-to-terracotta sunset gradient
-  const grad = ctx.createLinearGradient(0, 0, W * 0.2, H);
-  grad.addColorStop(0, '#2A1235');
-  grad.addColorStop(0.38, '#411A34');
-  grad.addColorStop(0.72, '#6E2B2F');
-  grad.addColorStop(1, '#99432B');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, W, H);
-
-  const glow = ctx.createRadialGradient(W * 0.5, H * 0.42, 80, W * 0.5, H * 0.42, 620);
-  glow.addColorStop(0, 'rgba(242, 128, 56, 0.12)');
-  glow.addColorStop(1, 'rgba(242, 128, 56, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, W, H);
-
-  const currentYear = new Date().getFullYear();
-
-  // 2. Top-left editorial header
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 84px "Bricolage Grotesque", system-ui, sans-serif';
-  ctx.fillText('Ghumakkad', 72, 146);
-
-  ctx.fillStyle = 'rgba(232, 224, 240, 0.78)';
-  ctx.font = '500 40px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(`My India · ${currentYear}`, 76, 212);
-
-  // 3. Crisp India SVG Map centered in frame
-  const svgString = buildMiniMapSvgString(params);
-  const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-  const svgUrl = URL.createObjectURL(svgBlob);
-
+function drawIndia(c: CanvasRenderingContext2D, p: ShareCardParams) {
+  let scene: MapScene | null = null;
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const image = new Image();
-      image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error('Failed to rasterize SVG map'));
-      image.src = svgUrl;
-    });
-
-    const targetW = 790;
-    const targetH = (targetW * params.viewBoxHeight) / params.viewBoxWidth;
-    const mapX = (W - targetW) / 2;
-    const mapY = 265;
-    ctx.drawImage(img, mapX, mapY, targetW, targetH);
-  } finally {
-    URL.revokeObjectURL(svgUrl);
+    scene = new MapScene(p.regions);
+  } catch (err) {
+    console.warn('Drawing the flat map:', err);
   }
+  if (!scene) return drawFlatIndia(c, p);
+  const { canvas } = scene;
+  scene.resize(CARD_W, SCENE_H, 1);
+  scene.setStyles(new Map(p.regions.map((r) => [r.id, p.styleOf(r.id)])), null, false);
+  c.drawImage(canvas, 0, SCENE_Y);
+  if (p.showNames) {
+    const shown = scene;
+    drawLabels(c, p, (x, y, id) => {
+      const spot = shown.labelSpot(x, y, id);
+      return { ...spot, y: spot.y + SCENE_Y };
+    });
+  }
+  scene.dispose();
+}
 
-  // 4. Hero percentage matching active mode
-  const statePct =
-    params.totalStates > 0
-      ? Math.round((params.visitedStatesCount / params.totalStates) * 100)
-      : 0;
-  const districtPct =
-    params.totalDistricts > 0
-      ? Math.round((params.visitedDistrictsCount / params.totalDistricts) * 100)
-      : 0;
+function drawFlatIndia(c: CanvasRenderingContext2D, p: ShareCardParams) {
+  c.save();
+  c.translate(MAP_X, MAP_Y);
+  c.scale(MAP_SCALE, MAP_SCALE);
+  c.lineJoin = c.lineCap = 'round';
+  const shapes = p.regions.map((r) => ({ style: p.styleOf(r.id), path: new Path2D(r.pathD) }));
+  const all = new Path2D(roughOutline(p.regions, 0.4));
+  const paint = (path: Path2D, dy: number, fill: string, stroke = fill, width = 0.8) => {
+    c.save();
+    c.translate(0, dy);
+    c.fillStyle = fill;
+    c.strokeStyle = stroke;
+    c.lineWidth = width;
+    c.fill(path);
+    c.stroke(path);
+    c.restore();
+  };
+  c.save();
+  c.shadowColor = 'rgba(90, 58, 20, 0.3)';
+  c.shadowBlur = 34;
+  c.shadowOffsetX = 14;
+  c.shadowOffsetY = 26;
+  paint(all, 6, MAP_COLORS.walls[0]);
+  c.restore();
+  for (let dy = 6; dy > 0; dy--) paint(all, dy, MAP_COLORS.walls[dy > 4 ? 0 : dy > 2 ? 1 : 2]);
+  for (const { style, path } of shapes) paint(path, 0, style.fill, MAP_COLORS.strokeLight);
+  for (const { style, path } of shapes) {
+    if (!style.raised) continue;
+    for (let dy = 0; dy > -RAISED; dy--) paint(path, dy, style.raised);
+    paint(path, -RAISED, style.fill, '#FFFFFF');
+  }
+  if (p.showNames) drawLabels(c, p, (x, y, id) => ({ x, y: y - (p.styleOf(id).raised ? RAISED : 0), k: 1 }));
+  c.restore();
+}
 
-  const heroPct = params.layerMode === 'state' ? statePct : districtPct;
+/** Draws the 9:16 picture of the visited map. The preview and the saved picture are the same drawing. */
+export function drawShareCard(c: CanvasRenderingContext2D, p: ShareCardParams) {
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  const sky = c.createLinearGradient(0, 0, 0, CARD_H);
+  sky.addColorStop(0, '#FFF9EC');
+  sky.addColorStop(0.6, '#FFF0D2');
+  sky.addColorStop(1, '#FFE2AE');
+  c.fillStyle = sky;
+  c.fillRect(0, 0, CARD_W, CARD_H);
 
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#FCD8A8';
-  ctx.font = '800 176px "Bricolage Grotesque", system-ui, sans-serif';
-  ctx.fillText(`${heroPct}%`, W / 2, 1348);
+  c.textAlign = 'left';
+  c.textBaseline = 'alphabetic';
+  c.fillStyle = INK;
+  c.font = `800 84px ${DISPLAY}`;
+  c.fillText('MapMasala', 72, 160);
 
-  ctx.fillStyle = 'rgba(255, 244, 232, 0.90)';
-  ctx.font = '500 44px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(
-    params.layerMode === 'state'
-      ? "of India's states & UTs visited"
-      : "of India's districts visited",
-    W / 2,
-    1424
-  );
+  drawIndia(c, p);
 
-  // 5. Hairline horizontal divider
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(64, 1510);
-  ctx.lineTo(W - 64, 1510);
-  ctx.stroke();
+  c.textAlign = 'center';
+  c.textBaseline = 'alphabetic';
+  c.fillStyle = p.accent;
+  c.font = `800 190px ${DISPLAY}`;
+  c.fillText(`${p.percent}%`, CARD_W / 2, 1400);
+  c.fillStyle = INK;
+  c.font = `600 44px ${TEXT}`;
+  c.fillText(p.caption, CARD_W / 2, 1478);
 
-  // 6. Mode-synchronous 2-column stats row
-  const statCols =
-    params.layerMode === 'state'
-      ? [
-          { value: String(params.visitedStatesCount), label: 'Visited' },
-          {
-            value: String(Math.max(0, params.totalStates - params.visitedStatesCount)),
-            label: 'Remaining',
-          },
-        ]
-      : [
-          { value: String(params.statesCoveredByDistrictsCount), label: 'States' },
-          { value: String(params.visitedDistrictsCount), label: 'Districts' },
-        ];
-
-  const colCenters = [W * 0.31, W * 0.69];
-  statCols.forEach((col, i) => {
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 76px "Bricolage Grotesque", system-ui, sans-serif';
-    ctx.fillText(col.value, colCenters[i], 1634);
-
-    ctx.fillStyle = 'rgba(255, 235, 222, 0.74)';
-    ctx.font = '500 34px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(col.label, colCenters[i], 1692);
+  c.fillStyle = 'rgba(90, 58, 20, 0.2)';
+  c.fillRect(72, 1546, CARD_W - 144, 3);
+  p.stats.forEach(([value, label], i) => {
+    const x = (CARD_W * (i * 2 + 1)) / (p.stats.length * 2);
+    c.fillStyle = INK;
+    c.font = `800 84px ${DISPLAY}`;
+    c.fillText(String(value), x, 1660);
+    c.fillStyle = '#5E5340';
+    c.font = `600 36px ${TEXT}`;
+    c.fillText(label, x, 1718);
   });
-
-  // 7. Footer: Display Name · ghumakkad.app
-  const cleanName = params.profile.name.trim() || 'Traveller';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(255, 232, 218, 0.78)';
-  ctx.font = '500 36px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(`${cleanName} · ghumakkad.app`, W / 2, 1824);
-
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob) resolve(blob);
-      else reject(new Error('Could not export share card image'));
-    }, 'image/png');
-  });
+  if (p.name) {
+    c.fillStyle = INK;
+    c.font = `700 40px ${TEXT}`;
+    c.fillText(p.name, CARD_W / 2, 1828, CARD_W - 144);
+  }
 }

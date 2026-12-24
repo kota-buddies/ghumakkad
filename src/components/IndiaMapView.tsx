@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Check, RotateCcw } from 'lucide-react';
 import type {
   IndiaMapDataset,
@@ -11,6 +11,7 @@ import {
   getDistrictCoverageStyle,
   getMapTheme,
 } from '../utils/colors';
+import { WIDE_SCREEN } from '../hooks/useTripStore';
 import { projectFeaturesToSvg } from '../utils/indiaMapData';
 import type { AppView } from './AppHeader';
 import { AppHeader } from './AppHeader';
@@ -20,6 +21,9 @@ import { ZoomableMapCanvas, type RegionStyleInfo } from './ZoomableMapCanvas';
 
 const INDIA_VB_W = 580;
 const INDIA_VB_H = 660;
+/** The list beside the map, on wide screens. */
+const PANEL_W = 380;
+const WIDE = window.matchMedia('(min-width: 768px)');
 
 interface IndiaMapViewProps {
   dataset: IndiaMapDataset;
@@ -76,6 +80,7 @@ export const IndiaMapView: React.FC<IndiaMapViewProps> = ({
     | null
   >(null);
   const toastTimerRef = useRef<number | null>(null);
+  const [startOpen] = useState(() => window.matchMedia(WIDE_SCREEN).matches);
 
   const theme = useMemo(() => getMapTheme(profile.mapColor), [profile.mapColor]);
 
@@ -89,6 +94,14 @@ export const IndiaMapView: React.FC<IndiaMapViewProps> = ({
   const projectedStates = useMemo(
     () => projectFeaturesToSvg(dataset.states, INDIA_VB_W, INDIA_VB_H, 16),
     [dataset.states]
+  );
+
+  const wide = useSyncExternalStore(
+    (changed) => {
+      WIDE.addEventListener('change', changed);
+      return () => WIDE.removeEventListener('change', changed);
+    },
+    () => WIDE.matches
   );
 
   // State-mode counts (from visitedStates)
@@ -161,12 +174,16 @@ export const IndiaMapView: React.FC<IndiaMapViewProps> = ({
         return {
           fill: isVisited ? theme.primary : MAP_COLORS.unvisitedFill,
           isDark: isVisited,
+          raised: isVisited ? theme.choropleth[5].fill : undefined,
         };
       }
       const counts = districtCountsByState[region.id] ?? { visited: 0, total: 0 };
-      return getDistrictCoverageStyle(counts.visited, counts.total, profile.mapColor);
+      return {
+        ...getDistrictCoverageStyle(counts.visited, counts.total, profile.mapColor),
+        raised: counts.visited ? theme.choropleth[5].fill : undefined,
+      };
     },
-    [layerMode, visitedStates, districtCountsByState, theme.primary, profile.mapColor]
+    [layerMode, visitedStates, districtCountsByState, theme, profile.mapColor]
   );
 
   /**
@@ -228,7 +245,7 @@ export const IndiaMapView: React.FC<IndiaMapViewProps> = ({
   }, [visitedStates, visitedDistricts, onResetAllMap]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F7F5] text-[#111915]">
+    <div className="min-h-screen md:h-svh flex flex-col map-page text-[#111915]">
       <AppHeader
         view="map"
         onChangeView={onChangeView}
@@ -236,10 +253,55 @@ export const IndiaMapView: React.FC<IndiaMapViewProps> = ({
         onOpenProfile={onOpenProfile}
         onShare={onOpenShareCard}
         shareLabel="Share my map"
+        shareColor={theme.primary}
       />
 
-      {/* Main Map-First Stage */}
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-3.5 pb-6 flex flex-col gap-3">
+      <main className="relative flex-1 min-h-0 w-full flex flex-col md:flex-row">
+        {/* Progress and checklist */}
+        <div className="flex flex-col gap-3 min-w-0 px-4 py-4 md:relative md:z-10 md:w-[380px] md:shrink-0 md:overflow-y-auto subtle-scroll">
+          {/* Mode Switcher */}
+          <div
+            role="tablist"
+            aria-label="Map layer mode"
+            className="grid grid-cols-2 p-1 rounded-xl bg-white/70"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={layerMode === 'state'}
+              onClick={() => onChangeLayerMode('state')}
+              style={layerMode === 'state' ? { backgroundColor: theme.primary } : undefined}
+              className={`px-4 h-10 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                layerMode === 'state'
+                  ? 'text-white shadow-sm'
+                  : 'text-[#5E5340] hover:text-[#111915]'
+              }`}
+            >
+              By state
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={layerMode === 'district'}
+              onClick={() => onChangeLayerMode('district')}
+              style={layerMode === 'district' ? { backgroundColor: theme.primary } : undefined}
+              className={`px-4 h-10 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                layerMode === 'district'
+                  ? 'text-white shadow-sm'
+                  : 'text-[#5E5340] hover:text-[#111915]'
+              }`}
+            >
+              By district
+            </button>
+          </div>
+
+        {/* Crisp 1-line mode instruction */}
+        <p className="text-xs font-medium text-[#5E5340] px-1 md:px-3 md:py-2 md:rounded-xl md:bg-white/90">
+          {layerMode === 'state'
+            ? 'Tap any state or UT to color it visited, or tap again to uncolor.'
+            : 'Tap any state to open its district map and color districts inside.'}
+        </p>
+
         {/* Progress Card — Strictly synchronous to the active mode */}
         {layerMode === 'state' ? (
           <ProgressCard
@@ -247,6 +309,7 @@ export const IndiaMapView: React.FC<IndiaMapViewProps> = ({
             percentage={statePercent}
             accentColor={theme.primary}
             ariaLabel="States and UTs visited progress"
+            defaultOpen={startOpen}
             panelToggleLabel="Show states and UTs list"
             panel={
               <PlaceChecklist
@@ -266,6 +329,7 @@ export const IndiaMapView: React.FC<IndiaMapViewProps> = ({
             percentage={districtPercent}
             accentColor={theme.primary}
             ariaLabel="Districts visited progress"
+            defaultOpen={startOpen}
             panelToggleLabel="Show districts by state"
             panel={
               <DistrictStatesPanel
@@ -280,44 +344,73 @@ export const IndiaMapView: React.FC<IndiaMapViewProps> = ({
           />
         )}
 
-        {/* Toolbar & Legend Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Mode Switcher */}
-          <div
-            role="tablist"
-            aria-label="Map layer mode"
-            className="inline-flex items-center p-1 rounded-xl bg-[#E8ECE7] border border-[#DCE2DB]"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={layerMode === 'state'}
-              onClick={() => onChangeLayerMode('state')}
-              className={`px-4 h-9 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                layerMode === 'state'
-                  ? 'bg-white text-[#111915] shadow-xs'
-                  : 'text-[#55605A] hover:text-[#111915]'
-              }`}
-            >
-              By state
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={layerMode === 'district'}
-              onClick={() => onChangeLayerMode('district')}
-              className={`px-4 h-9 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                layerMode === 'district'
-                  ? 'bg-white text-[#111915] shadow-xs'
-                  : 'text-[#55605A] hover:text-[#111915]'
-              }`}
-            >
-              By district
-            </button>
-          </div>
+        {/* Dataset Timestamp Footer */}
+        <div className="hidden md:block text-[11px] text-[#5E5340] px-3 py-2 rounded-xl bg-white/90">
+          <p>Official India external boundaries · {dataset.datasetSourceLabel}</p>
+          <p className="tabular-nums">
+            {layerMode === 'state'
+              ? `${dataset.totalStates} States & UTs`
+              : `${dataset.totalStates} States & UTs · ${dataset.totalDistricts} Districts`}
+          </p>
+        </div>
+        </div>
 
-          {/* Right Controls: Compact Names Switch, Reset & Dynamic Color Legend */}
-          <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
+        {/* The map is the page: panels float on its sea */}
+        <section aria-label="Map" className="relative md:absolute md:inset-0">
+          <div className="relative aspect-[580/640] md:aspect-auto md:h-full overflow-hidden">
+          <ZoomableMapCanvas
+            regions={projectedStates}
+            viewBoxWidth={INDIA_VB_W}
+            viewBoxHeight={INDIA_VB_H}
+            mode="national"
+            showNames={showNames}
+            selectedId={layerMode === 'state' ? recentStateId : null}
+            selectedBorderColor={theme.selectedBorder}
+            notedIds={layerMode === 'district' ? notedStateIds : undefined}
+            insetLeft={wide ? PANEL_W : 0}
+            getRegionStyle={getRegionStyle}
+            onRegionTap={handleRegionTap}
+            onBackgroundTap={() => setRecentStateId(null)}
+            ariaLabel="Interactive official map of India showing states and union territories"
+          />
+
+          {/* Non-blocking tactile toast for state toggle or instant reset Undo */}
+          {toast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`absolute left-1/2 md:left-[calc(50%+190px)] -translate-x-1/2 bottom-20 z-20 px-4 py-2 rounded-full bg-[#111915]/92 backdrop-blur-sm text-white text-xs font-semibold flex items-center gap-2.5 shadow-lg whitespace-nowrap ${
+                toast.kind === 'toggle' ? 'pointer-events-none' : ''
+              }`}
+            >
+              {toast.kind === 'toggle' ? (
+                <>
+                  {toast.visited && (
+                    <Check className="w-3.5 h-3.5" style={{ color: theme.shareVisited }} />
+                  )}
+                  <span>
+                    {toast.name} · {toast.visited ? 'Visited' : 'Unmarked'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>Map cleared</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRestoreVisited(toast.prevStates, toast.prevDistricts);
+                      setToast(null);
+                    }}
+                    className="underline underline-offset-2 font-bold text-[#FCD8A8] hover:text-white cursor-pointer"
+                  >
+                    Undo
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          </div>
+          <div className="mx-4 mb-6 md:m-0 md:absolute md:z-10 md:bottom-4 md:left-[396px] px-2 md:pr-4 py-1 rounded-2xl bg-white shadow-[0_6px_20px_rgba(11,63,92,0.18)] flex items-center justify-between gap-2 md:gap-3">
             <button
               type="button"
               role="switch"
@@ -386,78 +479,7 @@ export const IndiaMapView: React.FC<IndiaMapViewProps> = ({
               </div>
             )}
           </div>
-        </div>
-
-        {/* Crisp 1-line mode instruction */}
-        <p className="text-xs text-[#616D66] -mt-1">
-          {layerMode === 'state'
-            ? 'Tap any state or UT to color it visited, or tap again to uncolor.'
-            : 'Tap any state to open its district map and color districts inside.'}
-        </p>
-
-        {/* Interactive India Map Canvas */}
-        <div className="relative flex-1 min-h-[480px] sm:min-h-[580px] lg:min-h-[640px] bg-white rounded-3xl border border-[#E2E6E1] overflow-hidden shadow-2xs">
-          <ZoomableMapCanvas
-            regions={projectedStates}
-            viewBoxWidth={INDIA_VB_W}
-            viewBoxHeight={INDIA_VB_H}
-            mode="national"
-            showNames={showNames}
-            selectedId={layerMode === 'state' ? recentStateId : null}
-            selectedBorderColor={theme.selectedBorder}
-            notedIds={layerMode === 'district' ? notedStateIds : undefined}
-            getRegionStyle={getRegionStyle}
-            onRegionTap={handleRegionTap}
-            onBackgroundTap={() => setRecentStateId(null)}
-            ariaLabel="Interactive official map of India showing states and union territories"
-          />
-
-          {/* Non-blocking tactile toast for state toggle or instant reset Undo */}
-          {toast && (
-            <div
-              role="status"
-              aria-live="polite"
-              className={`absolute left-1/2 -translate-x-1/2 bottom-4 z-20 px-4 py-2 rounded-full bg-[#111915]/92 backdrop-blur-sm text-white text-xs font-semibold flex items-center gap-2.5 shadow-lg whitespace-nowrap ${
-                toast.kind === 'toggle' ? 'pointer-events-none' : ''
-              }`}
-            >
-              {toast.kind === 'toggle' ? (
-                <>
-                  {toast.visited && (
-                    <Check className="w-3.5 h-3.5" style={{ color: theme.shareVisited }} />
-                  )}
-                  <span>
-                    {toast.name} · {toast.visited ? 'Visited' : 'Unmarked'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span>Map cleared</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onRestoreVisited(toast.prevStates, toast.prevDistricts);
-                      setToast(null);
-                    }}
-                    className="underline underline-offset-2 font-bold text-[#FCD8A8] hover:text-white cursor-pointer"
-                  >
-                    Undo
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Dataset Timestamp Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6B766F]">
-          <p>Official India external boundaries · {dataset.datasetSourceLabel}</p>
-          <p className="tabular-nums">
-            {layerMode === 'state'
-              ? `${dataset.totalStates} States & UTs`
-              : `${dataset.totalStates} States & UTs · ${dataset.totalDistricts} Districts`}
-          </p>
-        </div>
+        </section>
       </main>
     </div>
   );

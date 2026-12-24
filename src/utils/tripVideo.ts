@@ -20,7 +20,28 @@ function makeCanvas(width: number, height: number) {
   return { canvas, ctx: canvas.getContext('2d')! };
 }
 
-const pause = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Lets the page breathe. Unlike a timer, this isn't slowed to once a second when the tab is in the background. */
+const pause = () =>
+  new Promise<void>((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(null);
+  });
+
+/** Waits until the encoder has taken a frame off its queue. The timer covers browsers without that event. */
+const encoderMoved = (encoder: VideoEncoder) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(done, 20);
+    function done() {
+      clearTimeout(timer);
+      encoder.removeEventListener('dequeue', done);
+      resolve();
+    }
+    encoder.addEventListener('dequeue', done);
+  });
 
 /** Frame-exact MP4, usually faster than real time. Resolves null where H.264 encoding is missing. */
 async function encodeMp4(o: TripVideoOptions): Promise<Blob | null> {
@@ -74,7 +95,7 @@ async function encodeMp4(o: TripVideoOptions): Promise<Blob | null> {
       });
       encoder.encode(frame, { keyFrame: i % 60 === 0 });
       frame.close();
-      while (encoder.encodeQueueSize > 6 && !failure) await pause(4);
+      while (encoder.encodeQueueSize > 6 && !failure) await encoderMoved(encoder);
       if (i % 4 === 0) {
         o.onProgress(i / frames);
         await pause();

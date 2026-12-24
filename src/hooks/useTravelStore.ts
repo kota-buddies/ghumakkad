@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { MapColorKey, MapLayerMode, TravelStoreData, UserProfile } from '../types/map';
 import { MAP_COLOR_THEMES } from '../utils/colors';
 
+// The app's first name stays in the storage keys, so nobody loses their saved places
 const STORAGE_KEY = 'ghumakkad_travel_data_v1';
 
 const DEFAULT_DATA: TravelStoreData = {
@@ -14,6 +15,7 @@ const DEFAULT_DATA: TravelStoreData = {
   profile: {
     name: 'Traveller',
     mapColor: 'saffron',
+    visitedColor: 'emerald',
   },
 };
 
@@ -26,7 +28,7 @@ function loadInitialStore(): TravelStoreData {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_DATA;
     const parsed = JSON.parse(raw) as Partial<TravelStoreData> & {
-      profile?: { name?: string; mapColor?: unknown };
+      profile?: { name?: string; mapColor?: unknown; visitedColor?: unknown };
     };
     return {
       visitedStates:
@@ -50,6 +52,11 @@ function loadInitialStore(): TravelStoreData {
         mapColor: isValidMapColor(parsed.profile?.mapColor)
           ? parsed.profile.mapColor
           : DEFAULT_DATA.profile.mapColor,
+        visitedColor: isValidMapColor(parsed.profile?.visitedColor)
+          ? parsed.profile.visitedColor
+          : isValidMapColor(parsed.profile?.mapColor) && parsed.profile.mapColor !== DEFAULT_DATA.profile.mapColor
+          ? parsed.profile.mapColor
+          : DEFAULT_DATA.profile.visitedColor,
       },
     };
   } catch {

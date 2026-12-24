@@ -1,5 +1,4 @@
-import type { PlacedStop, TripMode, TripSettings, TripStop, TripStyleKey } from '../types/trip';
-import { TRIP_SHAPES } from '../types/trip';
+import type { PlacedStop, TripMode, TripSettings, TripSize, TripStop, TripStyleKey } from '../types/trip';
 import type { PlaceIndex, PlaceRow } from './tripPlaces';
 import { buildPlaceIndex, defaultMode, distanceKm, formatDistance, isPlaced } from './tripPlaces';
 import { getRoad, usesRoads } from './tripRoads';
@@ -14,11 +13,14 @@ const TAU = Math.PI * 2;
 /** Point spacing of the simplified outlines used when zoomed far out. */
 const COARSE = 70;
 const PATH_STEPS = 240;
+/** How far, in path steps, corners of a real road are rounded off. */
+const ROUNDING = 13;
 /** Roads run about this much longer than a straight line; used until the real road is known. */
 const DETOUR = 1.2;
-const TEXT_FONT = '"Plus Jakarta Sans", system-ui, sans-serif';
-const DISPLAY_FONT = '"Bricolage Grotesque", system-ui, sans-serif';
-const INK = '#111915';
+export const TEXT_FONT = '"Plus Jakarta Sans", system-ui, sans-serif';
+export const DISPLAY_FONT = '"Bricolage Grotesque", system-ui, sans-serif';
+const HAND_FONT = '"Caveat", "Bradley Hand", cursive';
+export const INK = '#111915';
 
 type Box = [number, number, number, number];
 type Coords = ArrayLike<number>;
@@ -88,8 +90,11 @@ export interface TripStats {
   estimated: boolean;
 }
 export interface TripRoute {
+  /** Layout size in design pixels. */
   width: number;
   height: number;
+  /** Size of the finished video. */
+  size: TripSize;
   points: RoutePoint[];
   legs: Leg[];
   labels: Label[];
@@ -111,23 +116,24 @@ export interface TripRoute {
 
 export const TRIP_STYLES: Record<
   TripStyleKey,
-  { label: string; sea: string; shallow: string; land: string; border: string; state: string; city: string; road: string; highway: string }
+  { label: string; sea: string; shallow: string; land: string; border: string; state: string; city: string; road: string; highway: string; haze: string; ink?: string; side?: string }
 > = {
-  classic: { label: 'Classic', sea: '#8FD3F4', shallow: '#B4E3F9', land: '#E6F2DA', border: '#8A9A86', state: '#BCCDB4', city: '#4F5F55', road: '#FFFFFF', highway: '#FFD98A' },
-  atlas: { label: 'Atlas', sea: '#86CBDD', shallow: '#AEDFE8', land: '#F8EDCF', border: '#A5774C', state: '#DFCCA2', city: '#6D5A3B', road: '#FFFAEC', highway: '#F0D49A' },
-  green: { label: 'Green', sea: '#3F9DBF', shallow: '#6FBDD4', land: '#CFE2A4', border: '#5F7D3A', state: '#B2CB84', city: '#3F5426', road: '#E3F0C4', highway: '#F2E6A0' },
-  night: { label: 'Night', sea: '#0B1830', shallow: '#142A4E', land: '#2A4168', border: '#8AA3CB', state: '#3B5580', city: '#B6C7E4', road: '#334C76', highway: '#4A6796' },
-  rose: { label: 'Rose', sea: '#F2B3BD', shallow: '#F8CCD2', land: '#FFF5EF', border: '#B5667A', state: '#F0D5D0', city: '#8A4A5B', road: '#FBE6E1', highway: '#F5CFC6' },
-  paper: { label: 'Paper', sea: '#DCDCD8', shallow: '#E8E8E5', land: '#FFFFFF', border: '#777777', state: '#DDDDDD', city: '#666666', road: '#F0F0F0', highway: '#DADADA' },
+  journal: { label: 'Toy', sea: '#5CCBCB', shallow: '#93E0DB', land: '#FFF1D2', border: '#CF9A63', state: '#EED7A8', city: '#8A6A45', road: '#FFFAEC', highway: '#FFD27A', haze: '#D6F4EF', ink: '#4A3B52', side: '#E79A5B' },
+  classic: { label: 'Classic', sea: '#8FD3F4', shallow: '#B4E3F9', land: '#E6F2DA', border: '#8A9A86', state: '#BCCDB4', city: '#4F5F55', road: '#FFFFFF', highway: '#FFD98A', haze: '#DDF3FC' },
+  atlas: { label: 'Atlas', sea: '#86CBDD', shallow: '#AEDFE8', land: '#F8EDCF', border: '#A5774C', state: '#DFCCA2', city: '#6D5A3B', road: '#FFFAEC', highway: '#F0D49A', haze: '#DDF1F2' },
+  green: { label: 'Green', sea: '#3F9DBF', shallow: '#6FBDD4', land: '#CFE2A4', border: '#5F7D3A', state: '#B2CB84', city: '#3F5426', road: '#E3F0C4', highway: '#F2E6A0', haze: '#C4E3E6' },
+  night: { label: 'Night', sea: '#0B1830', shallow: '#142A4E', land: '#2A4168', border: '#8AA3CB', state: '#3B5580', city: '#B6C7E4', road: '#334C76', highway: '#4A6796', haze: '#1B2C52' },
+  rose: { label: 'Rose', sea: '#F2B3BD', shallow: '#F8CCD2', land: '#FFF5EF', border: '#B5667A', state: '#F0D5D0', city: '#8A4A5B', road: '#FBE6E1', highway: '#F5CFC6', haze: '#FBE1E3' },
+  paper: { label: 'Paper', sea: '#DCDCD8', shallow: '#E8E8E5', land: '#FFFFFF', border: '#777777', state: '#DDDDDD', city: '#666666', road: '#F0F0F0', highway: '#DADADA', haze: '#F1F1EF' },
 };
 
-const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+export const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
 const mix = (a: number, b: number, p: number) => a + (b - a) * p;
 const easeInOut = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
 const smooth = (p: number) => p * p * (3 - 2 * p);
 
-const mercatorX = (lon: number) => ((lon + 180) / 360) * WORLD;
-const mercatorY = (lat: number) => {
+export const mercatorX = (lon: number) => ((lon + 180) / 360) * WORLD;
+export const mercatorY = (lat: number) => {
   const a = (clamp(lat, -85, 85) * Math.PI) / 180;
   return (0.5 - Math.log(Math.tan(Math.PI / 4 + a / 2)) / TAU) * WORLD;
 };
@@ -301,7 +307,29 @@ function legPath(from: Camera, to: Camera, mode: TripMode, index: number) {
   return { points, lengths };
 }
 
-/** A real road, resampled to even steps between the two stops. */
+/** Rounds off corners. Both ends stay exactly where they are. */
+function roundCorners(points: Array<[number, number]>) {
+  const last = points.length - 1;
+  let out = points;
+  for (let pass = 0; pass < 3; pass++) {
+    const src = out;
+    // Past the ends, mirror the path through its end point
+    const at = (i: number, axis: 0 | 1) =>
+      i < 0 ? 2 * src[0][axis] - src[-i][axis] : i > last ? 2 * src[last][axis] - src[2 * last - i][axis] : src[i][axis];
+    out = src.map((_, i) => {
+      let x = 0;
+      let y = 0;
+      for (let j = i - ROUNDING; j <= i + ROUNDING; j++) {
+        x += at(j, 0);
+        y += at(j, 1);
+      }
+      return [x / (ROUNDING * 2 + 1), y / (ROUNDING * 2 + 1)];
+    });
+  }
+  return out;
+}
+
+/** A real road, resampled to even steps between the two stops and gently rounded. */
 function roadPath(from: Camera, to: Camera, line: Array<[number, number]>) {
   const raw: Array<[number, number]> = [[from.x, from.y]];
   for (const [lon, lat] of line) {
@@ -317,15 +345,18 @@ function roadPath(from: Camera, to: Camera, line: Array<[number, number]>) {
     along.push(along[i - 1] + Math.hypot(raw[i][0] - raw[i - 1][0], raw[i][1] - raw[i - 1][1]));
   }
   const total = along[along.length - 1];
-  const points: Array<[number, number]> = [];
-  const lengths: number[] = [];
+  const even: Array<[number, number]> = [];
   let j = 1;
   for (let k = 0; k <= PATH_STEPS; k++) {
     const target = (total * k) / PATH_STEPS;
     while (j < raw.length - 1 && along[j] < target) j++;
     const p = (target - along[j - 1]) / (along[j] - along[j - 1] || 1);
-    points.push([mix(raw[j - 1][0], raw[j][0], p), mix(raw[j - 1][1], raw[j][1], p)]);
-    lengths.push(target);
+    even.push([mix(raw[j - 1][0], raw[j][0], p), mix(raw[j - 1][1], raw[j][1], p)]);
+  }
+  const points = roundCorners(even);
+  const lengths = [0];
+  for (let k = 1; k <= PATH_STEPS; k++) {
+    lengths.push(lengths[k - 1] + Math.hypot(points[k][0] - points[k - 1][0], points[k][1] - points[k - 1][1]));
   }
   return { points, lengths };
 }
@@ -361,10 +392,13 @@ export function describeStats(stats: TripStats, unit: 'km' | 'mi'): Array<[strin
   return out;
 }
 
-export function buildTripRoute(map: TripMap, stops: TripStop[], settings: TripSettings): TripRoute | null {
+export function buildTripRoute(map: TripMap, stops: TripStop[], settings: TripSettings, size: TripSize): TripRoute | null {
   const placed = stops.filter(isPlaced);
   if (!placed.length) return null;
-  const { width, height } = TRIP_SHAPES[settings.shape];
+  // Less tall videos are laid out on a bigger sheet, so words and lines don't crowd them
+  const sheet = clamp(1480 / size.height, 1, 1.4);
+  const width = size.width * sheet;
+  const height = size.height * sheet;
   const short = Math.min(width, height);
 
   // Positions, taking the short way round the world
@@ -490,9 +524,9 @@ export function buildTripRoute(map: TripMap, stops: TripStop[], settings: TripSe
 
   const originX = points[0].x;
   const originY = points[0].y;
-  const margin = COARSE * Math.max(width, height) * 1.1;
+  const margin = COARSE * Math.max(width, height) * 1.4;
   return {
-    width, height, points, legs, labels, overview, originX, originY,
+    width, height, size, points, legs, labels, overview, originX, originY,
     cities: nearbyCities(map.places.rows, labels, box),
     coarse: coarseLayers(map, originX, originY),
     fine: buildLayers(map, originX, originY, [box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin]),
@@ -529,37 +563,59 @@ function nearbyCities(rows: PlaceRow[], labels: Label[], box: Box): City[] {
 // Where everything is at a given second
 // ---------------------------------------------------------------------------
 
-type Moment =
+export type Moment =
   | { phase: 'intro'; camera: Camera; stop: -1 }
   | { phase: 'zoom' | 'outro'; camera: Camera; stop: number; p: number }
   | { phase: 'stop'; camera: Camera; stop: number; since: number }
-  | { phase: 'travel'; camera: Camera; stop: number; p: number; raw: number; index: number; heading: number; x: number; y: number };
+  | { phase: 'travel'; camera: Camera; stop: number; p: number; raw: number; index: number; along: number; x: number; y: number };
 
-function pointAlong(leg: Leg, fraction: number) {
-  const target = clamp(fraction) * leg.lengths[PATH_STEPS];
+/** The point this far along a leg; before the start and past the end it carries straight on. */
+function pointAt(leg: Leg, distance: number): [number, number] {
+  const total = leg.lengths[PATH_STEPS];
   let i = 1;
-  while (i < PATH_STEPS && leg.lengths[i] < target) i++;
+  while (i < PATH_STEPS && leg.lengths[i] < distance) i++;
+  if (distance < 0 || distance > total) {
+    // Aim along a longer piece of the path, as the very last step can be tiny
+    const [end, inner, over] = distance < 0 ? [0, 6, -distance] : [PATH_STEPS, PATH_STEPS - 6, distance - total];
+    const [x, y] = leg.points[end];
+    const dx = x - leg.points[inner][0];
+    const dy = y - leg.points[inner][1];
+    const d = Math.hypot(dx, dy) || 1;
+    return [x + (dx / d) * over, y + (dy / d) * over];
+  }
   const a = leg.points[i - 1];
   const b = leg.points[i];
-  const p = (target - leg.lengths[i - 1]) / (leg.lengths[i] - leg.lengths[i - 1] || 1);
-  const back = leg.points[Math.max(0, i - 5)];
-  const ahead = leg.points[Math.min(PATH_STEPS, i + 4)];
+  const p = (distance - leg.lengths[i - 1]) / (leg.lengths[i] - leg.lengths[i - 1] || 1);
+  return [mix(a[0], b[0], p), mix(a[1], b[1], p)];
+}
+
+/** Where something sits near a point of the leg, and which way the path runs under it. */
+export function placeOnLeg(leg: Leg, along: number, offset: number, half: number) {
+  const back = pointAt(leg, along + offset - half);
+  const front = pointAt(leg, along + offset + half);
+  return {
+    x: (back[0] + front[0]) / 2,
+    y: (back[1] + front[1]) / 2,
+    heading: Math.atan2(front[1] - back[1], front[0] - back[0]),
+  };
+}
+
+function pointAlong(leg: Leg, fraction: number) {
+  const total = leg.lengths[PATH_STEPS];
+  const along = clamp(fraction) * total;
+  const [x, y] = pointAt(leg, along);
+  let index = 1;
+  while (index < PATH_STEPS && leg.lengths[index] < along) index++;
   // The camera follows an average of the path around here, so bends in the road don't shake it
-  const reach = Math.min(20, i - 1, PATH_STEPS - i);
+  const reach = Math.min(total / 12, along, total - along);
   let cameraX = 0;
   let cameraY = 0;
-  for (let j = i - reach; j <= i + reach; j++) {
-    cameraX += mix(leg.points[j - 1][0], leg.points[j][0], p);
-    cameraY += mix(leg.points[j - 1][1], leg.points[j][1], p);
+  for (let j = -8; j <= 8; j++) {
+    const [px, py] = pointAt(leg, along + (reach * j) / 8);
+    cameraX += px / 17;
+    cameraY += py / 17;
   }
-  return {
-    x: mix(a[0], b[0], p),
-    y: mix(a[1], b[1], p),
-    cameraX: cameraX / (reach * 2 + 1),
-    cameraY: cameraY / (reach * 2 + 1),
-    index: i,
-    heading: Math.atan2(ahead[1] - back[1], ahead[0] - back[0]),
-  };
+  return { x, y, cameraX, cameraY, index, along };
 }
 
 /** Zooms so that the target stays steady on screen instead of swinging past. */
@@ -569,7 +625,7 @@ function glide(a: Camera, b: Camera, p: number): Camera {
   return { scale, x: mix(a.x, b.x, k), y: mix(a.y, b.y, k) };
 }
 
-function momentAt(route: TripRoute, t: number): Moment {
+export function momentAt(route: TripRoute, t: number): Moment {
   const { points, legs, overview, legTimes } = route;
   const lastStop = points.length - 1;
   const drift = (p: number): Camera => ({ ...overview, scale: overview.scale * (1 + 0.03 * p) });
@@ -594,7 +650,7 @@ function momentAt(route: TripRoute, t: number): Moment {
       const b = Math.log(leg.to.scale);
       const pullBack = Math.max(0, (a + b) / 2 - Math.log(leg.scale * 1.05)) * Math.sin(Math.PI * raw) ** 1.2;
       const scale = Math.exp(mix(a, b, smooth(raw)) - pullBack);
-      return { phase: 'travel', p, raw, index: at.index, heading: at.heading, stop: i, x: at.x, y: at.y, camera: { x: at.cameraX, y: at.cameraY, scale } };
+      return { phase: 'travel', p, raw, index: at.index, along: at.along, stop: i, x: at.x, y: at.y, camera: { x: at.cameraX, y: at.cameraY, scale } };
     }
   }
   const arrived = legs.length ? legTimes[legs.length - 1][1] : route.firstStop;
@@ -606,22 +662,101 @@ function momentAt(route: TripRoute, t: number): Moment {
 // ---------------------------------------------------------------------------
 
 type Ctx = CanvasRenderingContext2D;
-const LABEL_HEIGHT = 62;
 
-function labelOffset(side: Label['side'], width: number): [number, number] {
+/** Sea names on the journal map, as [name, lat, lon]. */
+export const SEAS: Array<[string, number, number]> = [
+  ['Arabian Sea', 15.5, 67.5], ['Bay of Bengal', 14.5, 87.5], ['Indian Ocean', -8, 78], ['Andaman Sea', 10.5, 95.8],
+  ['South China Sea', 13.5, 114], ['Java Sea', -5, 111.5], ['Persian Gulf', 26.8, 51.5], ['Red Sea', 20.5, 38.3],
+  ['Mediterranean Sea', 34.5, 19], ['North Sea', 56, 3.5], ['Atlantic Ocean', 32, -42], ['Caribbean Sea', 15, -74],
+  ['Pacific Ocean', 25, -150], ['Pacific Ocean', 18, 145], ['Tasman Sea', -38, 161], ['Sea of Japan', 40, 135],
+];
+
+/** Zoomed out further than this, sea names and boats would crowd each other. */
+export const SEAS_FROM = 0.006;
+
+/** Small waves that rock in place. They stay put on the map, and finer ones appear while zooming in. */
+function drawWaves(c: Ctx, camera: Camera, w: number, h: number, cx: number, cy: number, t: number, color: string) {
+  const level = Math.log2(125 / camera.scale);
+  const step = 2 ** Math.floor(level);
+  const fade = 1 - (level - Math.floor(level));
+  const left = Math.floor((camera.x - cx / camera.scale) / step) - 1;
+  const top = Math.floor((camera.y - cy / camera.scale) / step) - 1;
+  const across = w / camera.scale / step + 3;
+  const down = h / camera.scale / step + 3;
+  c.strokeStyle = color;
+  c.lineWidth = 3.5;
+  for (const main of [true, false]) {
+    c.globalAlpha = main ? 0.75 : 0.75 * fade;
+    c.beginPath();
+    for (let i = left; i <= left + across; i++) {
+      for (let j = top; j <= top + down; j++) {
+        if ((i % 2 === 0 && j % 2 === 0) !== main) continue;
+        // Scatter by map position, so the pattern neither looks like a grid nor swims
+        const seed = Math.sin((i * step * 12.9898 + j * step * 78.233) / 97) * 43758.5453;
+        const n = seed - Math.floor(seed);
+        const x = (i * step - camera.x) * camera.scale + cx + (n - 0.5) * 70 + Math.sin(t * 1.6 + n * TAU) * 7;
+        const y = (j * step - camera.y) * camera.scale + cy + (((n * 7) % 1) - 0.5) * 60;
+        const lift = 7 + Math.sin(t * 2.2 + n * 20) * 3;
+        c.moveTo(x - 24, y);
+        c.quadraticCurveTo(x - 12, y - lift, x, y);
+        c.quadraticCurveTo(x + 12, y + lift, x + 24, y);
+      }
+    }
+    c.stroke();
+  }
+  c.globalAlpha = 1;
+}
+
+/** Sea names with a little sailing boat above each. */
+function drawSeas(c: Ctx, X: (x: number) => number, Y: (y: number) => number, w: number, h: number, t: number, ink: string, boats: boolean) {
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.font = `600 46px ${HAND_FONT}`;
+  SEAS.forEach(([name, lat, lon], i) => {
+    for (const shift of [-WORLD, 0, WORLD]) {
+      const x = X(mercatorX(lon) + shift);
+      const y = Y(mercatorY(lat));
+      if (x < -160 || x > w + 160 || y < -120 || y > h + 60) continue;
+      c.fillStyle = '#23767C';
+      c.fillText(name, x, y);
+      if (!boats) continue;
+      c.save();
+      c.translate(x + Math.sin(t * 0.5 + i) * 34, y - 62 + Math.sin(t * 2 + i) * 3);
+      c.rotate(Math.sin(t * 1.7 + i) * 0.06);
+      c.strokeStyle = ink;
+      c.lineWidth = 4;
+      for (const [fill, pts] of [
+        ['#FFFDF6', [[-3, -62], [-3, -12], [-34, -12]]],
+        ['#F2A93B', [[5, -54], [5, -12], [30, -12]]],
+        ['#D9483B', [[-36, -4], [36, -4], [24, 14], [-24, 14]]],
+      ] as Array<[string, number[][]]>) {
+        c.beginPath();
+        pts.forEach(([px, py], j) => (j ? c.lineTo(px, py) : c.moveTo(px, py)));
+        c.closePath();
+        c.fillStyle = fill;
+        c.fill();
+        c.stroke();
+      }
+      c.restore();
+    }
+  });
+}
+export const LABEL_HEIGHT = 62;
+
+export function labelOffset(side: Label['side'], width: number): [number, number] {
   if (side === 'right') return [26, -LABEL_HEIGHT / 2];
   if (side === 'left') return [-26 - width, -LABEL_HEIGHT / 2];
   if (side === 'top') return [-width / 2, -26 - LABEL_HEIGHT];
   return [-width / 2, 26];
 }
 
-function roundRect(c: Ctx, x: number, y: number, w: number, h: number, r: number) {
+export function roundRect(c: Ctx, x: number, y: number, w: number, h: number, r: number) {
   c.beginPath();
   c.roundRect(x, y, w, h, r);
 }
 
-/** Top-down vehicle pointing right, centred on the origin. */
-function drawVehicle(c: Ctx, mode: TripMode, p: number) {
+/** Top-down vehicle pointing right, centred on the origin. A train is an engine plus separate coaches. */
+function drawVehicle(c: Ctx, mode: TripMode | 'coach', p: number) {
   const body = (fill: string, outline = false) => {
     c.fillStyle = fill;
     c.fill();
@@ -674,20 +809,20 @@ function drawVehicle(c: Ctx, mode: TripMode, p: number) {
         body('#FFFFFF');
       }
       break;
+    case 'coach':
+      roundRect(c, -29, -17, 58, 34, 7);
+      body('#1C5FA8', true);
+      c.fillStyle = '#FFFFFF';
+      c.fillRect(-21, -4, 42, 8);
+      break;
     case 'train':
-      for (const x of [-98, -36]) {
-        roundRect(c, x, -17, 58, 34, 5);
-        body('#1C5FA8', true);
-        c.fillStyle = '#FFFFFF';
-        c.fillRect(x + 8, -4, 42, 8);
-      }
-      polygon([[26, -17], [58, -17]]);
-      c.quadraticCurveTo(86, -14, 86, 0);
-      c.quadraticCurveTo(86, 14, 58, 17);
-      c.lineTo(26, 17);
+      polygon([[-30, -17], [2, -17]]);
+      c.quadraticCurveTo(30, -14, 30, 0);
+      c.quadraticCurveTo(30, 14, 2, 17);
+      c.lineTo(-30, 17);
       c.closePath();
       body('#E4322B', true);
-      roundRect(c, 56, -10, 10, 20, 3);
+      roundRect(c, 0, -10, 10, 20, 3);
       body(INK);
       break;
     case 'boat':
@@ -731,7 +866,7 @@ function drawVehicle(c: Ctx, mode: TripMode, p: number) {
 }
 
 /** Closing card: countries, places and distance, in the same sunset colours as the share card. */
-function drawCard(c: Ctx, w: number, h: number, title: string, columns: Array<[string, string]>, alpha: number) {
+export function drawCard(c: Ctx, w: number, h: number, title: string, columns: Array<[string, string]>, alpha: number) {
   const numberFont = `800 84px ${DISPLAY_FONT}`;
   const labelFont = `600 34px ${TEXT_FONT}`;
   const titleFont = `800 60px ${DISPLAY_FONT}`;
@@ -794,32 +929,60 @@ export interface TripLook {
 }
 
 /** Draws the video at `t` seconds, filling the canvas. */
-export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t: number) {
+interface Sheet {
+  /** Canvas pixels per design pixel. */
+  k: number;
+  w: number;
+  h: number;
+  /** Where the camera's target sits on this sheet. */
+  cx: number;
+  cy: number;
+  /** Painted for the 3D floor: land gets a thick edge, and boats are left to the scene. */
+  solid: boolean;
+}
+
+/** The map itself with the route so far, seen from straight above. */
+export function paintMap(c: Ctx, route: TripRoute, look: TripLook, m: Moment, t: number, sheet: Sheet) {
   const { settings, routeColor } = look;
-  const style = TRIP_STYLES[settings.style] ?? TRIP_STYLES.classic;
-  const { width: canvasW, height: canvasH } = c.canvas;
+  const style = TRIP_STYLES[settings.style] ?? TRIP_STYLES.journal;
+  const { k, w, h, cx, cy, solid } = sheet;
+  const { camera } = m;
+  const { legs } = route;
+  const X = (x: number) => (x - camera.x) * camera.scale + cx;
+  const Y = (y: number) => (y - camera.y) * camera.scale + cy;
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.globalAlpha = 1;
   c.fillStyle = style.sea;
-  c.fillRect(0, 0, canvasW, canvasH);
-  if (!route) return;
-
-  const m = momentAt(route, t);
-  const { camera } = m;
-  const { width: w, height: h, legs, points } = route;
-  const k = canvasW / w;
-  const X = (x: number) => (x - camera.x) * camera.scale + w / 2;
-  const Y = (y: number) => (y - camera.y) * camera.scale + h / 2;
+  c.fillRect(0, 0, c.canvas.width, c.canvas.height);
 
   // Map
   const layers = camera.scale < 1 / COARSE ? route.coarse : route.fine;
   const px = (n: number) => n / camera.scale;
   const zoom = camera.scale * k;
   c.lineCap = c.lineJoin = 'round';
+  if (style.ink) {
+    c.setTransform(k, 0, 0, k, 0, 0);
+    drawWaves(c, camera, w, h, cx, cy, t, style.shallow);
+  }
   c.setTransform(zoom, 0, 0, zoom, X(route.originX) * k, Y(route.originY) * k);
   c.strokeStyle = style.shallow;
   c.lineWidth = px(22);
   c.stroke(layers.land);
+  if (solid) {
+    // The same outline again a little lower: the land looks like a thick board on the water
+    for (const [drop, color] of [[34, 'rgba(20, 60, 80, 0.16)'], [20, style.side ?? style.border]] as Array<[number, string]>) {
+      c.setTransform(zoom, 0, 0, zoom, X(route.originX) * k, (Y(route.originY) + drop) * k);
+      c.fillStyle = color;
+      c.fill(layers.land, 'evenodd');
+    }
+    c.setTransform(zoom, 0, 0, zoom, X(route.originX) * k, Y(route.originY) * k);
+  }
+  if (style.ink) {
+    // Half of this line ends up under the land, leaving a thin inked coast
+    c.strokeStyle = style.ink;
+    c.lineWidth = px(8);
+    c.stroke(layers.land);
+  }
   c.fillStyle = style.land;
   c.fill(layers.land, 'evenodd');
   c.fillRect(-WORLD * 2, mercatorY(-84) - route.originY, WORLD * 4, WORLD);
@@ -851,6 +1014,7 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
 
   // From here on, in design pixels
   c.setTransform(k, 0, 0, k, 0, 0);
+  if (style.ink && camera.scale > SEAS_FROM) drawSeas(c, X, Y, w, h, t, style.ink, !solid);
   c.textBaseline = 'middle';
   if (settings.showCities) {
     c.font = `600 25px ${TEXT_FONT}`;
@@ -888,27 +1052,47 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
     }
     if (current && travelling) c.lineTo(X(m.x), Y(m.y));
     c.strokeStyle = style.land;
-    c.lineWidth = 17;
-    c.globalAlpha = 0.75;
+    c.lineWidth = solid ? 26 : 17;
+    c.globalAlpha = solid ? 1 : 0.75;
     c.stroke();
     c.globalAlpha = 1;
     c.strokeStyle = routeColor;
-    c.lineWidth = 9;
+    c.lineWidth = solid ? 15 : 9;
     if (leg.mode === 'flight') c.setLineDash([20, 17]);
     else if (leg.mode === 'boat' || leg.mode === 'walk') c.setLineDash([1, 17]);
     c.stroke();
     c.setLineDash([]);
   }
+}
 
-  // Pins: all of them in the opening view, then only places reached and the one ahead
+export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t: number) {
+  const { settings, routeColor } = look;
+  const style = TRIP_STYLES[settings.style] ?? TRIP_STYLES.classic;
+  const { width: canvasW, height: canvasH } = c.canvas;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalAlpha = 1;
+  c.fillStyle = style.sea;
+  c.fillRect(0, 0, canvasW, canvasH);
+  if (!route) return;
+
+  const m = momentAt(route, t);
+  const { camera } = m;
+  const { width: w, height: h, legs, points } = route;
+  const k = canvasW / w;
+  const X = (x: number) => (x - camera.x) * camera.scale + w / 2;
+  const Y = (y: number) => (y - camera.y) * camera.scale + h / 2;
+
+  paintMap(c, route, look, m, t, { k, w, h, cx: w / 2, cy: h / 2, solid: false });
+  const travelling = m.phase === 'travel';
+
+  // Pins: only the first stop at the start, then places reached and the one ahead
   const opening = m.phase === 'intro' || m.phase === 'zoom';
   const seen = travelling ? m.stop + 1 : m.stop;
   for (const l of route.labels) {
     const reached = l.first <= seen;
-    if (!reached && !opening) continue;
+    if (opening ? l.first > 0 : !reached) continue;
     const x = X(l.x);
     const y = Y(l.y);
-    c.globalAlpha = reached || m.phase !== 'zoom' ? 1 : 1 - m.p;
     if (m.phase === 'stop' && l.first === m.stop && m.since < 0.35) {
       const p = m.since / 0.35;
       c.beginPath();
@@ -954,15 +1138,40 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
   }
 
   if (travelling) {
-    const { mode } = legs[m.stop];
+    const leg = legs[m.stop];
+    const { mode } = leg;
     const lift = Math.sin(Math.PI * m.p);
     const size = (mode === 'flight' ? 1.4 + 0.45 * lift : 1.3) * clamp(Math.min(m.raw, 1 - m.raw) * 14 + 0.35);
+    // Where a part of the vehicle sits, `offset` ahead of the middle, and which way the path runs under it
+    const unit = size / camera.scale;
+    const place = (offset: number, half: number) => {
+      const spot = placeOnLeg(leg, m.along, offset * unit, half * unit);
+      return { x: X(spot.x), y: Y(spot.y), heading: spot.heading };
+    };
+    if (mode === 'train') {
+      // Every coach follows the track by itself, so the train bends through curves
+      const cars = [-130, -65, 0].map((offset) => place(offset, 24));
+      c.beginPath();
+      cars.forEach((car, i) => (i ? c.lineTo(car.x, car.y) : c.moveTo(car.x, car.y)));
+      c.strokeStyle = INK;
+      c.lineWidth = 9 * size;
+      c.stroke();
+      cars.forEach((car, i) => {
+        c.save();
+        c.translate(car.x, car.y);
+        c.rotate(car.heading);
+        c.scale(size, size);
+        drawVehicle(c, i === 2 ? 'train' : 'coach', m.p);
+        c.restore();
+      });
+    }
+    const { x: vx, y: vy, heading } = place(0, mode === 'bus' ? 48 : 36);
     c.save();
-    c.translate(X(m.x), Y(m.y));
+    c.translate(vx, vy);
     if (mode === 'flight') {
       c.save();
       c.translate(20 * lift, 34 * lift);
-      c.rotate(m.heading);
+      c.rotate(heading);
       c.scale(size * 0.9, size * 0.9);
       c.globalAlpha = 0.2;
       c.beginPath();
@@ -972,9 +1181,9 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
       c.fill();
       c.restore();
     }
-    c.rotate(m.heading);
+    c.rotate(heading);
     c.scale(size, size);
-    drawVehicle(c, mode, m.p);
+    if (mode !== 'train') drawVehicle(c, mode, m.p);
     c.restore();
   }
 
