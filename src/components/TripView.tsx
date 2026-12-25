@@ -9,6 +9,7 @@ import { TRIP_SHAPES, fullSize } from '../types/trip';
 import { getMapTheme } from '../utils/colors';
 import type { TripMap, TripRoute } from '../utils/tripMap';
 import { TRIP_STYLES, buildEmptyRoute, buildTripRoute, loadTripMap } from '../utils/tripMap';
+import { onWiped } from '../utils/redraw';
 import { drawTrip } from '../utils/tripScene';
 import { isPlaced, newStop, parseStops, placeToStop, resolveStop } from '../utils/tripPlaces';
 import type { AppView } from './AppHeader';
@@ -112,6 +113,8 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
     if (seekRef.current) seekRef.current.value = String(duration ? (timeRef.current / duration) * 1000 : 0);
     if (clockRef.current) clockRef.current.textContent = `${clock(timeRef.current)} / ${clock(duration)}`;
   }, [route, look]);
+
+  useEffect(() => (canvasRef.current ? onWiped(canvasRef.current, paint) : undefined), [paint]);
 
   useEffect(() => {
     paint();

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Minus, Plus, RotateCcw } from 'lucide-react';
+import { onWiped } from '../utils/redraw';
 import type { ProjectedRegion } from '../types/map';
 import { MAP_COLORS } from '../utils/colors';
 import { computeCallouts, computeVisibleLabels, roughOutline } from '../utils/indiaMapData';
@@ -86,6 +87,7 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
   }, [regionSignature]);
 
   useEffect(() => {
+    let stopWatching: (() => void) | undefined;
     if (regions.length === 0) return;
     let made: MapScene | null = null;
     let active = true;
@@ -99,6 +101,8 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
         made.onFrame = () => redraw((n) => n + 1);
         made.resize(host.clientWidth, host.clientHeight, Math.min(2, window.devicePixelRatio));
         host.append(made.canvas);
+        const shown = made;
+        stopWatching = onWiped(shown.canvas, () => shown.render());
         setScene(made);
       })
       .catch((err) => {
@@ -107,6 +111,7 @@ export const ZoomableMapCanvas: React.FC<ZoomableMapCanvasProps> = ({
       });
     return () => {
       active = false;
+      stopWatching?.();
       made?.dispose();
       setScene(null);
     };

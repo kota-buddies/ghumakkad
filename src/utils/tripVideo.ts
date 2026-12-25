@@ -43,6 +43,9 @@ const encoderMoved = (encoder: VideoEncoder) =>
     encoder.addEventListener('dequeue', done);
   });
 
+/** An encoder that lost its hardware can go silent instead of failing. */
+const PATIENCE = 6000;
+
 /** Frame-exact MP4, usually faster than real time. Resolves null where H.264 encoding is missing. */
 async function encodeMp4(o: TripVideoOptions): Promise<Blob | null> {
   if (!('VideoEncoder' in window)) return null;
@@ -74,8 +77,12 @@ async function encodeMp4(o: TripVideoOptions): Promise<Blob | null> {
     fastStart: 'in-memory',
   });
   let failure: Error | null = null;
+  let lastOutput = 0;
   const encoder = new VideoEncoder({
-    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    output: (chunk, meta) => {
+      lastOutput = performance.now();
+      muxer.addVideoChunk(chunk, meta);
+    },
     error: (e) => {
       failure = e;
     },
@@ -89,19 +96,33 @@ async function encodeMp4(o: TripVideoOptions): Promise<Blob | null> {
       o.signal.throwIfAborted();
       if (failure) throw failure;
       o.draw(ctx, i / FPS);
+      if (ctx.isContextLost?.()) throw new Error('The phone dropped the drawing');
       const frame = new VideoFrame(canvas, {
         timestamp: Math.round((i * 1e6) / FPS),
         duration: Math.round(1e6 / FPS),
       });
       encoder.encode(frame, { keyFrame: i % 60 === 0 });
       frame.close();
-      while (encoder.encodeQueueSize > 6 && !failure) await encoderMoved(encoder);
-      if (i % 4 === 0) {
-        o.onProgress(i / frames);
-        await pause();
+      const waitingSince = performance.now();
+      while (encoder.encodeQueueSize > 6 && !failure) {
+        await encoderMoved(encoder);
+        o.signal.throwIfAborted();
+        if (performance.now() - Math.max(waitingSince, lastOutput) > PATIENCE) throw new Error('The encoder stopped');
       }
+      if (i % 4 === 0) o.onProgress(i / frames);
+      await pause();
     }
-    await encoder.flush();
+    let finished = false;
+    const flushed = encoder.flush().then(() => {
+      finished = true;
+    });
+    flushed.catch(() => {}); // Reported by the race below
+    const flushingSince = performance.now();
+    while (!finished) {
+      await Promise.race([flushed, new Promise((resolve) => setTimeout(resolve, 250))]);
+      o.signal.throwIfAborted();
+      if (!finished && performance.now() - Math.max(flushingSince, lastOutput) > PATIENCE) throw new Error('The encoder stopped');
+    }
     if (failure) throw failure;
     muxer.finalize();
   } finally {
@@ -148,12 +169,17 @@ async function recordCanvas(o: TripVideoOptions): Promise<Blob | null> {
 }
 
 export async function renderTripVideo(options: TripVideoOptions): Promise<Blob | null> {
-  try {
-    const mp4 = await encodeMp4(options);
-    if (mp4) return mp4;
-  } catch (err) {
-    if (options.signal.aborted) throw err;
-    console.error('MP4 encoding failed, recording instead', err);
+  // Switching apps can stop the encoder, and a second try then works
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const mp4 = await encodeMp4(options);
+      if (mp4) return mp4;
+      break;
+    } catch (err) {
+      if (options.signal.aborted) throw err;
+      console.error('MP4 encoding failed', err);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
   }
   return recordCanvas(options);
 }

@@ -27,8 +27,9 @@ type Box = [number, number, number, number];
 type Coords = ArrayLike<number>;
 interface Shape {
   full: Coords;
-  coarse: Coords;
   box: Box;
+  /** Versions with fewer points, by zoom level. */
+  levels: Map<number, Coords>;
 }
 interface Line extends Shape {
   kind: 'india' | 'state' | 'major' | 'minor';
@@ -90,6 +91,7 @@ export interface TripStats {
   estimated: boolean;
 }
 export interface TripRoute {
+  map: TripMap;
   /** Layout size in design pixels. */
   width: number;
   height: number;
@@ -102,8 +104,6 @@ export interface TripRoute {
   overview: Camera;
   originX: number;
   originY: number;
-  coarse: Layers;
-  fine: Layers;
   stats: TripStats;
   intro: number;
   firstStop: number;
@@ -165,18 +165,14 @@ function decode(deltas: number[], closed: boolean): Shape {
     full = Float64Array.from([...full, full[n - 2], floor, full[0], floor]);
   }
 
-  const coarse = [full[0], full[1]];
   const box: Box = [Infinity, Infinity, -Infinity, -Infinity];
   for (let i = 0; i < full.length; i += 2) {
     box[0] = Math.min(box[0], full[i]);
     box[1] = Math.min(box[1], full[i + 1]);
     box[2] = Math.max(box[2], full[i]);
     box[3] = Math.max(box[3], full[i + 1]);
-    const k = coarse.length;
-    const moved = Math.abs(full[i] - coarse[k - 2]) + Math.abs(full[i + 1] - coarse[k - 1]);
-    if (moved >= COARSE || i === full.length - 2) coarse.push(full[i], full[i + 1]);
   }
-  return { full, coarse, box };
+  return { full, box, levels: new Map() };
 }
 
 type LineRow = [Line['kind'], number[]];
@@ -239,7 +235,26 @@ function clipRing(ring: Coords, box: Box): number[] {
   return points;
 }
 
-function buildLayers(map: TripMap, originX: number, originY: number, box: Box | null): Layers {
+/** The outline without bends too small to see up to this zoom level. */
+function atLevel(shape: Shape, level: number): Coords {
+  let kept = shape.levels.get(level);
+  if (!kept) {
+    const { full } = shape;
+    const step = 0.7 / 2 ** level;
+    const last = full.length - 2;
+    const out = [full[0], full[1]];
+    for (let i = 2; i <= last; i += 2) {
+      const k = out.length;
+      if (i === last || Math.hypot(full[i] - out[k - 2], full[i + 1] - out[k - 1]) >= step) out.push(full[i], full[i + 1]);
+    }
+    kept = out.length < full.length ? Float64Array.from(out) : full;
+    shape.levels.set(level, kept);
+  }
+  return kept;
+}
+
+/** What is inside the box, in the detail of `level`. Wide views leave out small islands, roads and states. */
+function buildLayers(map: TripMap, originX: number, originY: number, box: Box, level: number, wide: boolean): Layers {
   const layers: Layers = {
     land: new Path2D(),
     lakes: new Path2D(),
@@ -252,29 +267,37 @@ function buildLayers(map: TripMap, originX: number, originY: number, box: Box | 
     // Repeat the world on both sides so routes can cross the Pacific
     for (const shift of [-WORLD, 0, WORLD]) {
       const [x0, y0, x1, y1] = shape.box;
-      if (box && (x0 + shift > box[2] || x1 + shift < box[0] || y0 > box[3] || y1 < box[1])) continue;
-      let pts = box ? shape.full : shape.coarse;
-      if (box && closed && pts.length > 400) pts = clipRing(pts, [box[0] - shift, box[1], box[2] - shift, box[3]]);
+      if (x0 + shift > box[2] || x1 + shift < box[0] || y0 > box[3] || y1 < box[1]) continue;
+      let pts = atLevel(shape, level);
+      if (closed && pts.length > 400) pts = clipRing(pts, [box[0] - shift, box[1], box[2] - shift, box[3]]);
       if (pts.length < 4) continue;
       path.moveTo(pts[0] + shift - originX, pts[1] - originY);
       for (let i = 2; i < pts.length; i += 2) path.lineTo(pts[i] + shift - originX, pts[i + 1] - originY);
       if (closed) path.closePath();
     }
   };
-  const visible = (s: Shape) => box !== null || s.box[2] - s.box[0] > COARSE * 2;
+  const visible = (s: Shape) => !wide || s.box[2] - s.box[0] > COARSE * 2;
   map.land.filter(visible).forEach((s) => add(layers.land, s, true));
   map.lakes.filter(visible).forEach((s) => add(layers.lakes, s, true));
-  for (const line of map.lines) if (box || line.kind === 'india') add(layers[line.kind], line, false);
+  for (const line of map.lines) if (!wide || line.kind === 'india') add(layers[line.kind], line, false);
   return layers;
 }
 
-let coarseCache: { map: TripMap; key: string; layers: Layers } | null = null;
-function coarseLayers(map: TripMap, x: number, y: number): Layers {
-  const key = `${x},${y}`;
-  if (coarseCache?.map !== map || coarseCache.key !== key) {
-    coarseCache = { map, key, layers: buildLayers(map, x, y, null) };
-  }
-  return coarseCache.layers;
+let seenCache: { map: TripMap; x: number; y: number; level: number; wide: boolean; box: Box; layers: Layers } | null = null;
+/** The land around the camera. Kept until the camera leaves it or zooms, as drawing all of a long trip's coast is slow. */
+function seenLayers({ map, originX: x, originY: y }: TripRoute, seen: Box, scale: number): Layers {
+  const level = Math.ceil(Math.log2(scale));
+  const wide = scale < 1 / COARSE;
+  const c = seenCache;
+  const fits =
+    c && c.map === map && c.x === x && c.y === y && c.level === level && c.wide === wide &&
+    c.box[0] <= seen[0] && c.box[1] <= seen[1] && c.box[2] >= seen[2] && c.box[3] >= seen[3];
+  if (fits) return c.layers;
+  const spareX = (seen[2] - seen[0]) * 0.3;
+  const spareY = (seen[3] - seen[1]) * 0.3;
+  const box: Box = [seen[0] - spareX, seen[1] - spareY, seen[2] + spareX, seen[3] + spareY];
+  seenCache = { map, x, y, level, wide, box, layers: buildLayers(map, x, y, box, level, wide) };
+  return seenCache.layers;
 }
 
 // ---------------------------------------------------------------------------
@@ -524,12 +547,9 @@ export function buildTripRoute(map: TripMap, stops: TripStop[], settings: TripSe
 
   const originX = points[0].x;
   const originY = points[0].y;
-  const margin = COARSE * Math.max(width, height) * 1.4;
   return {
-    width, height, size, points, legs, labels, overview, originX, originY,
+    map, width, height, size, points, legs, labels, overview, originX, originY,
     cities: nearbyCities(map.places.rows, labels, box),
-    coarse: coarseLayers(map, originX, originY),
-    fine: buildLayers(map, originX, originY, [box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin]),
     stats: getTripStats(stops),
     intro, firstStop, dwell, legTimes, outro, outroEnd,
     duration: outroEnd + 2.6,
@@ -966,8 +986,12 @@ export function paintMap(c: Ctx, route: TripRoute, look: TripLook, m: Moment, t:
   c.fillRect(0, 0, c.canvas.width, c.canvas.height);
 
   // Map
-  const layers = camera.scale < 1 / COARSE ? route.coarse : route.fine;
   const px = (n: number) => n / camera.scale;
+  // 80 more on each side, so thick lines along the cut stay out of sight
+  const seen: Box = [
+    camera.x - px(cx + 80), camera.y - px(cy + 80), camera.x + px(w - cx + 80), camera.y + px(h - cy + 80),
+  ];
+  const layers = seenLayers(route, seen, camera.scale);
   const zoom = camera.scale * k;
   c.lineCap = c.lineJoin = 'round';
   if (style.ink) {

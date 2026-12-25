@@ -6,6 +6,7 @@ import {
   CARD_H, CARD_MAP_H, CARD_MAP_PADDING, CARD_MAP_W, CARD_W, drawShareCard,
 } from '../utils/exportShareCard';
 import { projectFeaturesToSvg } from '../utils/indiaMapData';
+import { onWiped } from '../utils/redraw';
 import { saveFile, saveMessage } from '../utils/saveFile';
 import { OpenInChrome } from './OpenInChrome';
 
@@ -29,6 +30,8 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
   const [showNames, setShowNames] = useState(true);
   const [feedback, setFeedback] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [redraws, setRedraws] = useState(0);
+  useEffect(() => (canvasRef.current ? onWiped(canvasRef.current, () => setRedraws((n) => n + 1)) : undefined), []);
   const theme = useMemo(() => getMapTheme(profile.mapColor), [profile.mapColor]);
 
   const regions = useMemo(
@@ -77,7 +80,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
     return () => {
       active = false;
     };
-  }, [dataset, layerMode, visitedStates, visitedDistricts, profile, theme, regions, showNames]);
+  }, [dataset, layerMode, visitedStates, visitedDistricts, profile, theme, regions, showNames, redraws]);
 
   const handleSave = () => {
     canvasRef.current?.toBlob(async (blob) => {

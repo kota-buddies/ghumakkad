@@ -25,6 +25,21 @@ const COACHES = 3;
 /** Overshoots a little, then settles: things pop up rather than fade in. */
 const pop = (p: number) => (p <= 0 ? 0 : p >= 1 ? 1 : 1 + 2.7 * (p - 1) ** 3 + 1.7 * (p - 1) ** 2);
 
+/**
+ * The painted map changes every frame. Marking it as sRGB makes Safari convert each copy on the
+ * processor, which takes longer than everything else together, so the shader does that instead.
+ */
+function makeFloorMaterial() {
+  const material = new THREE.MeshBasicMaterial();
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      'diffuseColor *= sRGBTransferEOTF(texture2D(map, vMapUv));'
+    );
+  };
+  return material;
+}
+
 class TripStage {
   private renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   private scene = new THREE.Scene();
@@ -32,20 +47,15 @@ class TripStage {
   private sun = new THREE.DirectionalLight('#FFF4E0', 2.3);
   private floorCanvas = document.createElement('canvas');
   private floorTexture: THREE.CanvasTexture | null = null;
-  private floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial());
+  private floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), makeFloorMaterial());
   private shade = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.26 }));
   private vehicles = new Map<TripMode, THREE.Group[]>();
   private boats: THREE.Group[] = [];
   private pins: THREE.Group[] = [];
   private pinColor = '';
-  lost = false;
-
   constructor() {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.domElement.addEventListener('webglcontextlost', () => {
-      this.lost = true;
-    });
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.radius = 4;
@@ -57,6 +67,11 @@ class TripStage {
     this.shade.position.y = 0.6;
     this.scene.add(new THREE.HemisphereLight('#FFFFFF', '#E8CFB0', 2), this.sun, this.floor, this.shade);
     this.scene.fog = new THREE.Fog('#FFFFFF', 1, 2);
+  }
+
+  /** Phones drop 3D drawings when memory runs low; from then on everything comes out empty. */
+  get lost() {
+    return this.renderer.getContext().isContextLost();
   }
 
   private fleet(mode: TripMode) {
@@ -148,7 +163,7 @@ class TripStage {
       this.floorCanvas.height = pxH;
       this.floorTexture?.dispose();
       this.floorTexture = new THREE.CanvasTexture(this.floorCanvas);
-      this.floorTexture.colorSpace = THREE.SRGBColorSpace;
+      this.floorTexture.premultiplyAlpha = true; // It has no see-through parts, and this skips another conversion
       this.floorTexture.generateMipmaps = false;
       this.floorTexture.minFilter = THREE.LinearFilter;
       this.floorTexture.anisotropy = 4;
@@ -374,6 +389,9 @@ export function drawTrip(c: CanvasRenderingContext2D, route: TripRoute | null, l
       stage = null;
     }
   }
-  if (stage && route) stage.draw(c, route, look, t);
-  else drawTripFrame(c, route, look, t);
+  if (stage && route) {
+    stage.draw(c, route, look, t);
+    if (!stage.lost) return;
+  }
+  drawTripFrame(c, route, look, t);
 }

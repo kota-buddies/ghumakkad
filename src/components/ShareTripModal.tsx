@@ -21,55 +21,68 @@ export const ShareTripModal: React.FC<ShareTripModalProps> = ({ route, look, acc
   const [video, setVideo] = useState<File | null>(null);
   const [failed, setFailed] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const pictureRef = useRef<HTMLCanvasElement>(null);
+  /** The last frame. A real image, as phones may wipe a drawing while the video is made or another app is open. */
+  const [picture, setPicture] = useState<{ file: File; url: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const { width, height } = trip.route.size;
 
-  // The window shows the last frame, which is also the picture to save
   useEffect(() => {
-    const picture = pictureRef.current?.getContext('2d');
-    if (picture) drawTrip(picture, trip.route, trip.look, trip.route.duration);
-    return () => abortRef.current?.abort();
+    let url = '';
+    let active = true;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    drawTrip(canvas.getContext('2d')!, trip.route, trip.look, trip.route.duration);
+    canvas.toBlob((blob) => {
+      canvas.width = canvas.height = 0; // Safari holds on to the memory otherwise
+      if (!active) return;
+      if (blob) {
+        url = URL.createObjectURL(blob);
+        setPicture({ file: new File([blob], 'mapmasala-trip.png', { type: 'image/png' }), url });
+      }
+      // Started right away, so it is often ready by the time someone taps Save
+      void makeVideo();
+    }, 'image/png');
+    return () => {
+      active = false;
+      abortRef.current?.abort();
+      URL.revokeObjectURL(url);
+    };
   }, [trip]);
 
-  const handleSavePicture = () => {
-    pictureRef.current?.toBlob(async (blob) => {
-      if (!blob) return setFeedback('Could not make the picture. Please try again.');
-      const file = new File([blob], 'mapmasala-trip.png', { type: 'image/png' });
-      setFeedback(saveMessage(await saveFile(file), 'picture'));
-    }, 'image/png');
+  const makeVideo = async () => {
+    const abort = new AbortController();
+    abortRef.current = abort;
+    setFailed(false);
+    setProgress(0);
+    let blob: Blob | null = null;
+    try {
+      blob = await renderTripVideo({
+        width,
+        height,
+        duration: trip.route.duration,
+        draw: (ctx, t) => drawTrip(ctx, trip.route, trip.look, t),
+        onProgress: setProgress,
+        signal: abort.signal,
+      });
+    } catch (err) {
+      if (!abort.signal.aborted) console.error(err);
+    }
+    if (abort.signal.aborted) return;
+    setProgress(null);
+    if (blob) setVideo(new File([blob], `mapmasala-trip.${blob.type.split('/')[1]}`, { type: blob.type }));
+    else setFailed(true);
   };
 
-  /** The video is only made when asked for, then kept so it can be saved again at once. */
+  const handleSavePicture = async () => {
+    if (picture) setFeedback(saveMessage(await saveFile(picture.file), 'picture'));
+  };
+
   const handleSaveVideo = async () => {
     setFeedback(null);
-    let file = video;
-    if (!file) {
-      const abort = new AbortController();
-      abortRef.current = abort;
-      setFailed(false);
-      setProgress(0);
-      try {
-        const blob = await renderTripVideo({
-          width,
-          height,
-          duration: trip.route.duration,
-          draw: (ctx, t) => drawTrip(ctx, trip.route, trip.look, t),
-          onProgress: setProgress,
-          signal: abort.signal,
-        });
-        if (abort.signal.aborted) return;
-        if (blob) file = new File([blob], `mapmasala-trip.${blob.type.split('/')[1]}`, { type: blob.type });
-      } catch (err) {
-        if (abort.signal.aborted) return;
-        console.error(err);
-      }
-      setProgress(null);
-      if (!file) return setFailed(true);
-      setVideo(file);
-    }
-    setFeedback(saveMessage(await saveFile(file), 'video'));
+    if (video) setFeedback(saveMessage(await saveFile(video), 'video'));
+    else void makeVideo();
   };
 
   const percent = Math.round((progress ?? 0) * 100);
@@ -108,14 +121,9 @@ export const ShareTripModal: React.FC<ShareTripModalProps> = ({ route, look, acc
             width: `min(100%, max(200px, calc((100svh - 300px) * ${width / height})))`,
           }}
         >
-          <canvas
-            ref={pictureRef}
-            width={width}
-            height={height}
-            role="img"
-            aria-label="The final picture of your trip"
-            className="absolute inset-0 w-full h-full"
-          />
+          {picture && (
+            <img src={picture.url} alt="The final picture of your trip" className="absolute inset-0 w-full h-full" />
+          )}
         </div>
 
         <div className="w-full max-w-[360px] flex flex-col gap-3">
@@ -137,7 +145,7 @@ export const ShareTripModal: React.FC<ShareTripModalProps> = ({ route, look, acc
             </p>
           )}
 
-          {progress === null && (
+          {(video || failed) && (
             <button
               type="button"
               onClick={handleSaveVideo}
@@ -145,12 +153,13 @@ export const ShareTripModal: React.FC<ShareTripModalProps> = ({ route, look, acc
               style={{ backgroundColor: accentColor }}
             >
               <Download className="w-4 h-4" />
-              Save video
+              {failed ? 'Try again' : 'Save video'}
             </button>
           )}
           <button
             type="button"
             onClick={handleSavePicture}
+            disabled={!picture}
             className="w-full h-12 rounded-xl bg-white border border-[#E9DFC6] hover:bg-[#FBF1DA] active:scale-[0.99] text-[#111915] font-semibold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer"
           >
             <ImageIcon className="w-4 h-4" />
