@@ -5,6 +5,7 @@ import {
   DISPLAY_FONT, INK, LABEL_HEIGHT, SEAS, SEAS_FROM, TEXT_FONT, TRIP_STYLES, clamp, describeStats, drawCard, drawTripFrame,
   labelOffset, mercatorX, mercatorY, momentAt, paintMap, placeOnLeg, roundRect,
 } from './tripMap';
+import { drawLabelLine, finalLabels } from './labelLayout';
 import { makePin, makeVehicle } from './tripModels';
 import { formatDistance } from './tripPlaces';
 
@@ -16,6 +17,8 @@ const FOV = 30;
 const MAX_TILT = 48;
 /** How much floor the most tilted view can see, in half heights and widths of the video. */
 const FLOOR = { up: 2.35, down: 1.3, wide: 1.62 };
+/** How far the first and last view lean back. */
+const FLAT_TILT = 17;
 const rad = (deg: number) => (deg * Math.PI) / 180;
 const COACHES = 3;
 
@@ -84,11 +87,24 @@ class TripStage {
   }
 
   private tilt(m: Moment) {
-    const flat = 17;
-    if (m.phase === 'intro') return flat;
-    if (m.phase === 'zoom') return flat + (40 - flat) * m.p;
-    if (m.phase === 'outro') return 40 + (flat - 40) * m.p;
+    if (m.phase === 'intro') return FLAT_TILT;
+    if (m.phase === 'zoom') return FLAT_TILT + (40 - FLAT_TILT) * m.p;
+    if (m.phase === 'outro') return 40 + (FLAT_TILT - 40) * m.p;
     return m.phase === 'travel' ? 40 + (MAX_TILT - 40) * Math.sin(Math.PI * m.raw) : 40;
+  }
+
+  /** Where map points land on the very last frame. */
+  private lastView({ overview, width: w, height: h }: TripRoute, distance: number) {
+    const { scale, x: cx, y: cy } = overview;
+    const tilt = rad(FLAT_TILT);
+    const camera = new THREE.PerspectiveCamera(FOV, w / h, 100, 20000);
+    camera.position.set(0, Math.cos(tilt) * distance, Math.sin(tilt) * distance);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+    return (x: number, y: number): [number, number] => {
+      const spot = new THREE.Vector3((x - cx) * scale, 0, (y - cy) * scale).project(camera);
+      return [((spot.x + 1) / 2) * w, ((1 - spot.y) / 2) * h];
+    };
   }
 
   draw(c: CanvasRenderingContext2D, route: TripRoute, look: TripLook, t: number) {
@@ -228,21 +244,45 @@ class TripStage {
       return [((spot.x + 1) / 2) * w, ((1 - spot.y) / 2) * h];
     };
     const seen = travelling ? m.stop + 1 : m.stop;
-    for (const l of labels) {
+    // Names glide to their places on the last frame while the camera pulls back
+    const settle = 'p' in m && m.phase === 'outro' ? m.p : 0;
+    // Worked out at the last stop, while nothing moves, so slow phones don't stutter on the way out
+    const ending = m.phase === 'outro' || (m.phase === 'stop' && m.stop === route.points.length - 1);
+    const planned = ending ? finalLabels(route, Boolean(settings.title.trim()), this.lastView(route, distance)) : null;
+    const final = settle ? planned : null;
+    final?.spots.forEach((s, i) => {
+      if (!s?.line) return;
+      const [px, py] = project(labels[i].x, labels[i].y);
+      drawLabelLine(c, px, py, s.line, settle);
+    });
+    for (const [i, l] of labels.entries()) {
+      const place = final?.spots[i];
       const arriving = l.first === seen;
       let alpha = l.first <= seen && !opening ? 1 : 0;
-      if (m.phase === 'outro' && !l.fitsOverview) alpha = 1 - clamp(m.p * 1.6);
+      if (final && !place) alpha = 1 - clamp(settle * 1.6);
       // The big caption already names the place we are at
       if (m.phase === 'stop' && l.first === m.stop) alpha = 0;
       if (travelling && arriving) alpha = clamp(m.raw * 4 - 0.4);
       if (alpha <= 0) continue;
       const [px, py] = project(l.x, l.y);
-      const [dx, dy] = labelOffset(l.side === 'top' ? 'bottom' : l.side, l.width);
+      let [dx, dy] = labelOffset(l.side === 'top' ? 'bottom' : l.side, l.width);
+      let size = alpha;
+      if (final && place) {
+        size = 1 + (final.scale - 1) * settle;
+        dx += (place.x - dx) * settle;
+        dy += (place.y - dy) * settle;
+      }
       if (px < -l.width || px > w + l.width || py < 0 || py > h) continue;
       c.save();
-      c.translate(px, py);
-      c.scale(alpha, alpha);
-      c.translate(-px, -py);
+      if (place) {
+        c.translate(px + dx, py + dy);
+        c.scale(size, size);
+        c.translate(-px - dx, -py - dy);
+      } else {
+        c.translate(px, py);
+        c.scale(size, size);
+        c.translate(-px, -py);
+      }
       roundRect(c, px + dx + 4, py + dy + 5, l.width, LABEL_HEIGHT, 31);
       c.fillStyle = INK;
       c.fill();

@@ -1,3 +1,4 @@
+import { drawLabelLine, finalLabels } from './labelLayout';
 import type { PlacedStop, TripMode, TripSettings, TripSize, TripStop, TripStyleKey } from '../types/trip';
 import type { PlaceIndex, PlaceRow } from './tripPlaces';
 import { buildPlaceIndex, defaultMode, distanceKm, formatDistance, isPlaced } from './tripPlaces';
@@ -59,7 +60,6 @@ interface Label {
   first: number;
   width: number;
   side: 'right' | 'left' | 'top' | 'bottom';
-  fitsOverview: boolean;
 }
 interface RoutePoint extends Camera {
   stop: PlacedStop;
@@ -475,7 +475,7 @@ export function buildTripRoute(map: TripMap, stops: TripStop[], settings: TripSe
     if (!label) {
       label = {
         x: p.x, y: p.y, name: p.stop.name, first: i,
-        width: ctx.measureText(p.stop.name).width + 36, side: 'right', fitsOverview: true,
+        width: ctx.measureText(p.stop.name).width + 36, side: 'right',
       };
       labels.push(label);
     }
@@ -503,8 +503,7 @@ export function buildTripRoute(map: TripMap, stops: TripStop[], settings: TripSe
       if (!best || cost < best.cost) best = { cost, side, box: b };
     }
     l.side = best!.side;
-    l.fitsOverview = best!.cost < 1;
-    if (l.fitsOverview) taken.push({ owner: null, box: best!.box });
+    if (best!.cost < 1) taken.push({ owner: null, box: best!.box });
   }
 
   // Timing in seconds
@@ -1113,16 +1112,24 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
   }
 
   // Names, with the current place on top
+  const settle = 'p' in m && m.phase === 'outro' ? m.p : 0;
+  const final = settle ? finalLabels(route, Boolean(settings.title.trim()), (x, y) => [(x - route.overview.x) * route.overview.scale + w / 2, (y - route.overview.y) * route.overview.scale + h / 2]) : null;
+  final?.spots.forEach((s, i) => s?.line && drawLabelLine(c, X(route.labels[i].x), Y(route.labels[i].y), s.line, settle));
   const currentLabel = points[clamp(seen, 0, points.length - 1)].label;
   for (const l of [...route.labels.filter((o) => o !== currentLabel), currentLabel]) {
     let alpha = l.first > seen || m.phase === 'intro' ? 0 : 1;
     if (m.phase === 'zoom') alpha = l === currentLabel ? clamp(m.p * 3 - 2) : 0;
-    if (m.phase === 'outro' && !l.fitsOverview) alpha = 1 - clamp(m.p * 1.6);
+    const spot = final?.spots[route.labels.indexOf(l)];
+    if (final && !spot) alpha = 1 - clamp(settle * 1.6);
     if (travelling && l === currentLabel && l.first === seen) alpha = clamp(m.raw * 4 - 0.4);
     if (alpha <= 0) continue;
     const [dx, dy] = labelOffset(l.side, l.width);
-    const x = X(l.x) + dx;
-    const y = Y(l.y) + dy;
+    const size = final && spot ? mix(1, final.scale, settle) : 1;
+    c.save();
+    c.translate(X(l.x) + (spot ? mix(dx, spot.x, settle) : dx), Y(l.y) + (spot ? mix(dy, spot.y, settle) : dy));
+    c.scale(size, size);
+    const x = 0;
+    const y = 0;
     c.globalAlpha = alpha * 0.2;
     roundRect(c, x + 3, y + 6, l.width, LABEL_HEIGHT, 16);
     c.fillStyle = '#000000';
@@ -1135,7 +1142,7 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
     c.font = `700 40px ${TEXT_FONT}`;
     c.textAlign = 'left';
     c.fillText(l.name, x + 18, y + 33);
-    c.globalAlpha = 1;
+    c.restore();
   }
 
   if (travelling) {
