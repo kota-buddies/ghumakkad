@@ -3,6 +3,68 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+    <script>
+      // Right after an update a file of the app can be missing for a moment, which would leave a blank
+      // page. Load the page again then: trips are saved, so nothing is lost. A few tries, then a button.
+      (() => {
+        const KEY = 'mapmasala_reloads';
+        const TRIES = 6;
+        let busy = false;
+        const count = (n) => {
+          try {
+            if (n !== undefined) sessionStorage.setItem(KEY, n);
+            return Number(sessionStorage.getItem(KEY)) || 0;
+          } catch {
+            return TRIES; // Can't count, so don't risk reloading forever
+          }
+        };
+        const show = (words, button) => {
+          const box = document.createElement('div');
+          box.id = 'recover';
+          box.setAttribute('role', 'status');
+          box.style.cssText =
+            'position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;padding:24px;text-align:center;background:#fff6e3;color:#111915;font:600 17px system-ui,sans-serif';
+          box.textContent = words;
+          if (button) {
+            const b = document.createElement('button');
+            b.textContent = 'Reload';
+            b.style.cssText = 'padding:12px 28px;border:0;border-radius:12px;background:#111915;color:#fff;font:inherit';
+            b.onclick = () => {
+              count(0);
+              location.reload();
+            };
+            box.append(b);
+          }
+          document.getElementById('recover')?.remove();
+          document.body.append(box);
+        };
+        const recover = () => {
+          if (busy) return;
+          busy = true;
+          const tries = count();
+          const giveUp = () => show('MapMasala didn’t load fully. Check your internet and try again.', true);
+          if (tries >= TRIES) return giveUp();
+          show('Getting the latest MapMasala…');
+          setTimeout(() => {
+            // Without internet a reload would end on the browser's own error page
+            fetch(location.pathname, { cache: 'no-store' }).then(() => {
+              count(tries + 1);
+              location.reload();
+            }, giveUp);
+          }, 700 + tries * 1500);
+        };
+        addEventListener('vite:preloadError', recover);
+        addEventListener(
+          'error',
+          (e) => {
+            const file = e.target?.src || e.target?.href || '';
+            if (file.startsWith(location.origin) && file.includes('/assets/')) recover();
+          },
+          true
+        );
+        addEventListener('load', () => setTimeout(() => busy || count(0), 15000));
+      })();
+    </script>
     <title>MapMasala — Your trips on a map</title>
     <meta
       name="description"
