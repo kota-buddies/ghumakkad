@@ -233,7 +233,7 @@ class TripStage {
       let alpha = l.first <= seen && !opening ? 1 : 0;
       if (m.phase === 'outro' && !l.fitsOverview) alpha = 1 - clamp(m.p * 1.6);
       // The big caption already names the place we are at
-      if (m.phase === 'stop' && l === route.points[m.stop].label) alpha = 0;
+      if (m.phase === 'stop' && l.first === m.stop) alpha = 0;
       if (travelling && arriving) alpha = clamp(m.raw * 4 - 0.4);
       if (alpha <= 0) continue;
       const [px, py] = project(l.x, l.y);
@@ -260,9 +260,11 @@ class TripStage {
     }
 
     const title = settings.title.trim();
-    if (m.phase === 'stop') {
+    // Only a first visit gets the big caption, so "5 / 15" counts places, not stops
+    const arrivedAt = m.phase === 'stop' ? labels.findIndex((l) => l.first === m.stop) : -1;
+    if (m.phase === 'stop' && arrivedAt >= 0) {
       const shown = pop(m.since / 0.32) * (1 - clamp((m.since - route.dwell + 0.14) / 0.14));
-      this.sticker(c, w / 2, h * 0.735, route.points[m.stop].stop.name, `${m.stop + 1} / ${route.points.length}`, shown, w * 0.84, routeColor, m.stop);
+      this.sticker(c, w / 2, h * 0.735, labels[arrivedAt].name, `${arrivedAt + 1} / ${labels.length}`, shown, w * 0.84, routeColor, m.stop);
     }
     if (settings.showDistance && (travelling || m.phase === 'stop') && legs.length) {
       const done = legs.slice(0, m.stop).reduce((sum, l) => sum + l.km, 0);

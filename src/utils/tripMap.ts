@@ -464,21 +464,6 @@ export function buildTripRoute(map: TripMap, stops: TripStop[], settings: TripSe
     if (near.length > 1) p.scale = Math.min(p.scale, Math.min(...near) * 5);
   });
 
-  // Timing in seconds
-  const v = 1 / (settings.speed || 1);
-  const dwell = Math.max(0.65, 1.1 * v);
-  const intro = settings.title.trim() ? 1.7 * v + 0.3 : 0.7 * v + 0.2;
-  const firstStop = intro + 1.3 * v;
-  let t = firstStop + 0.5 * v;
-  const legTimes = legs.map((l): [number, number] => {
-    const start = t;
-    const end = start + clamp(1.5 + Math.log10(1 + l.km / 60) * 1.15, 1.5, 3.6) * v;
-    t = end + dwell;
-    return [start, end];
-  });
-  const outro = t;
-  const outroEnd = outro + 1.5 * v;
-
   // One name per place, on whichever side is free in the final view
   const labels: Label[] = [];
   const ctx = document.createElement('canvas').getContext('2d')!;
@@ -521,6 +506,22 @@ export function buildTripRoute(map: TripMap, stops: TripStop[], settings: TripSe
     l.fitsOverview = best!.cost < 1;
     if (l.fitsOverview) taken.push({ owner: null, box: best!.box });
   }
+
+  // Timing in seconds
+  const v = 1 / (settings.speed || 1);
+  const dwell = Math.max(0.65, 1.1 * v);
+  const intro = settings.title.trim() ? 1.7 * v + 0.3 : 0.7 * v + 0.2;
+  const firstStop = intro + 1.3 * v;
+  let t = firstStop + 0.5 * v;
+  const legTimes = legs.map((l, i): [number, number] => {
+    const start = t;
+    const end = start + clamp(1.5 + Math.log10(1 + l.km / 60) * 1.15, 1.5, 3.6) * v;
+    // Coming back to a place is only a quick pass: it had its moment the first time
+    t = end + (points[i + 1].label.first === i + 1 ? dwell : 0.25);
+    return [start, end];
+  });
+  const outro = t;
+  const outroEnd = outro + 1.5 * v;
 
   const originX = points[0].x;
   const originY = points[0].y;
@@ -1188,7 +1189,7 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
   }
 
   // On arrival, flash the leg's distance at the middle of its line, or as near as the view shows
-  if (settings.showDistance && m.phase === 'stop' && m.stop > 0) {
+  if (settings.showDistance && m.phase === 'stop' && m.stop > 0 && points[m.stop].label.first === m.stop) {
     const leg = legs[m.stop - 1];
     const alpha = clamp(m.since / 0.12) * clamp((route.dwell - m.since) / 0.25);
     let x = 0;
