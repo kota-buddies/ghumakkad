@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Download, Image as ImageIcon, X } from 'lucide-react';
 import type { TripLook, TripRoute } from '../utils/tripMap';
+import { saveFile, saveMessage } from '../utils/saveFile';
 import { drawTrip } from '../utils/tripScene';
 import { renderTripVideo } from '../utils/tripVideo';
+import { OpenInChrome } from './OpenInChrome';
 
 interface ShareTripModalProps {
   route: TripRoute;
@@ -31,21 +33,11 @@ export const ShareTripModal: React.FC<ShareTripModalProps> = ({ route, look, acc
     return () => abortRef.current?.abort();
   }, [trip]);
 
-  const download = (blob: Blob, name: string) => {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-  };
-
   const handleSavePicture = () => {
-    pictureRef.current?.toBlob((blob) => {
-      if (blob) download(blob, 'mapmasala-trip.png');
-      setFeedback(blob ? 'Saved the picture.' : 'Could not make the picture. Please try again.');
+    pictureRef.current?.toBlob(async (blob) => {
+      if (!blob) return setFeedback('Could not make the picture. Please try again.');
+      const file = new File([blob], 'mapmasala-trip.png', { type: 'image/png' });
+      setFeedback(saveMessage(await saveFile(file), 'picture'));
     }, 'image/png');
   };
 
@@ -77,8 +69,7 @@ export const ShareTripModal: React.FC<ShareTripModalProps> = ({ route, look, acc
       if (!file) return setFailed(true);
       setVideo(file);
     }
-    download(file, file.name);
-    setFeedback('Saved the video.');
+    setFeedback(saveMessage(await saveFile(file), 'video'));
   };
 
   const percent = Math.round((progress ?? 0) * 100);
@@ -90,6 +81,7 @@ export const ShareTripModal: React.FC<ShareTripModalProps> = ({ route, look, acc
       aria-modal="true"
       aria-label="Share your trip"
     >
+      <OpenInChrome />
       <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4 shrink-0">
         <div>
           <h2 className="font-display text-lg font-bold">Share your trip</h2>
@@ -166,7 +158,7 @@ export const ShareTripModal: React.FC<ShareTripModalProps> = ({ route, look, acc
           </button>
 
           {feedback && (
-            <p role="status" className="text-xs text-[#55605A] flex items-center justify-center gap-1.5 text-center">
+            <p role="status" className="text-sm font-medium flex items-center justify-center gap-1.5 text-center">
               <Check className="w-3.5 h-3.5 shrink-0" />
               <span>{feedback}</span>
             </p>

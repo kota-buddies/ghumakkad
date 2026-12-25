@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
 import type { AppView } from './components/AppHeader';
 import { IndiaMapView } from './components/IndiaMapView';
+import { OpenInChrome } from './components/OpenInChrome';
 import { ProfileModal } from './components/ProfileModal';
 import { StateDetailView } from './components/StateDetailView';
 import { useTravelStore } from './hooks/useTravelStore';
@@ -101,6 +102,7 @@ export default function App() {
 
   return (
     <>
+      <OpenInChrome />
       {view === 'trip' ? (
         <Suspense fallback={<div className="min-h-screen bg-[#F6F7F5]" />}>
           <TripView

@@ -6,6 +6,8 @@ import {
   CARD_H, CARD_MAP_H, CARD_MAP_PADDING, CARD_MAP_W, CARD_W, drawShareCard,
 } from '../utils/exportShareCard';
 import { projectFeaturesToSvg } from '../utils/indiaMapData';
+import { saveFile, saveMessage } from '../utils/saveFile';
+import { OpenInChrome } from './OpenInChrome';
 
 interface ShareCardModalProps {
   dataset: IndiaMapDataset;
@@ -78,17 +80,10 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
   }, [dataset, layerMode, visitedStates, visitedDistricts, profile, theme, regions, showNames]);
 
   const handleSave = () => {
-    canvasRef.current?.toBlob((blob) => {
+    canvasRef.current?.toBlob(async (blob) => {
       if (!blob) return setFeedback('Could not make the picture. Please try again.');
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `mapmasala-india-${layerMode}-map.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
-      setFeedback('Saved the picture.');
+      const file = new File([blob], `mapmasala-india-${layerMode}-map.png`, { type: 'image/png' });
+      setFeedback(saveMessage(await saveFile(file), 'picture'));
     }, 'image/png');
   };
 
@@ -99,6 +94,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
       aria-modal="true"
       aria-label="Share your map"
     >
+      <OpenInChrome />
       <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4 shrink-0">
         <h2 className="font-display text-lg font-bold">Share your map</h2>
         <button
@@ -143,7 +139,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
             Save picture
           </button>
           {feedback && (
-            <p role="status" className="text-xs text-[#55605A] flex items-center justify-center gap-1.5 text-center">
+            <p role="status" className="text-sm font-medium flex items-center justify-center gap-1.5 text-center">
               <Check className="w-3.5 h-3.5 shrink-0" />
               {feedback}
             </p>
