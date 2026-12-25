@@ -1,7 +1,7 @@
 import { drawLabelLine, finalLabels } from './labelLayout';
 import type { PlacedStop, TripMode, TripSettings, TripSize, TripStop, TripStyleKey } from '../types/trip';
 import type { PlaceIndex, PlaceRow } from './tripPlaces';
-import { buildPlaceIndex, defaultMode, distanceKm, formatDistance, isPlaced } from './tripPlaces';
+import { buildPlaceIndex, defaultMode, distanceKm, formatDistance, isPlaced, newStop } from './tripPlaces';
 import { getRoad, usesRoads } from './tripRoads';
 
 /*
@@ -534,6 +534,16 @@ export function buildTripRoute(map: TripMap, stops: TripStop[], settings: TripSe
     intro, firstStop, dwell, legTimes, outro, outroEnd,
     duration: outroEnd + 2.6,
   };
+}
+
+/** What shows before any place is added: the usual map around India, standing still, with no places visited. */
+export function buildEmptyRoute(map: TripMap, settings: TripSettings, size: TripSize): TripRoute {
+  const corners = [
+    newStop({ lat: 34, lon: 70, mode: 'flight' }),
+    newStop({ lat: 8, lon: 92, mode: 'flight' }),
+  ];
+  const route = buildTripRoute(map, corners, settings, size)!;
+  return { ...route, legs: [], legTimes: [], labels: [], intro: Infinity, duration: 0 };
 }
 
 /** Context cities, each with the scale at which its name stops crowding bigger neighbours. */

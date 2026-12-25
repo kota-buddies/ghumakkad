@@ -8,7 +8,7 @@ import type { TripSettings, TripShape, TripStop } from '../types/trip';
 import { TRIP_SHAPES, fullSize } from '../types/trip';
 import { getMapTheme } from '../utils/colors';
 import type { TripMap, TripRoute } from '../utils/tripMap';
-import { TRIP_STYLES, buildTripRoute, loadTripMap } from '../utils/tripMap';
+import { TRIP_STYLES, buildEmptyRoute, buildTripRoute, loadTripMap } from '../utils/tripMap';
 import { drawTrip } from '../utils/tripScene';
 import { isPlaced, newStop, parseStops, placeToStop, resolveStop } from '../utils/tripPlaces';
 import type { AppView } from './AppHeader';
@@ -85,7 +85,10 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
   const { speed, title } = settings;
   useEffect(() => {
     if (!map) return;
-    const timer = window.setTimeout(() => setRoute(buildTripRoute(map, stops, settings, size)), 120);
+    const timer = window.setTimeout(
+      () => setRoute(buildTripRoute(map, stops, settings, size) ?? buildEmptyRoute(map, settings, size)),
+      120
+    );
     return () => window.clearTimeout(timer);
     // Only these settings change the route itself; the rest are read while drawing
   }, [map, stops, roadsVersion, size, speed, title]);
@@ -112,7 +115,7 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
 
   useEffect(() => {
     paint();
-    if (!playing || !route || isShareOpen) return;
+    if (!playing || !route?.duration || isShareOpen) return;
     let frame = 0;
     let last = performance.now();
     const tick = (now: number) => {
@@ -181,6 +184,7 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
   };
 
   const canShare = Boolean(route && route.legs.length);
+  const canPlay = Boolean(route?.duration);
 
   return (
     <div className="min-h-screen md:h-svh flex flex-col bg-[#FFF6E3] text-[#111915]">
@@ -249,10 +253,11 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
             <button
               type="button"
               onClick={() => setPlaying((p) => !p)}
-              aria-label={playing ? 'Pause' : 'Play'}
-              className="w-11 h-11 rounded-full bg-white border border-[#DCE1DB] flex items-center justify-center hover:bg-[#F2F4F1] transition-colors cursor-pointer shrink-0"
+              disabled={!canPlay}
+              aria-label={playing && canPlay ? 'Pause' : 'Play'}
+              className="w-11 h-11 rounded-full bg-white border border-[#DCE1DB] flex items-center justify-center hover:bg-[#F2F4F1] transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:pointer-events-none"
             >
-              {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 translate-x-px" />}
+              {playing && canPlay ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 translate-x-px" />}
             </button>
             <input
               ref={seekRef}
@@ -260,6 +265,7 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
               min={0}
               max={1000}
               defaultValue={0}
+              disabled={!canPlay}
               aria-label="Position in the video"
               onChange={(e) => {
                 setPlaying(false);
@@ -357,7 +363,7 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
               </button>
             </div>
             <p className="text-xs text-[#616D66] mt-3">
-              {trip.isSample ? 'Sample trip. Clear it and add your own places. ' : ''}Drag a number to change the order.
+              Drag a number to change the order.
             </p>
           </section>
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { TripData, TripMode, TripSettings, TripStop } from '../types/trip';
+import type { TripData, TripSettings, TripStop } from '../types/trip';
 import { newStop } from '../utils/tripPlaces';
 
 /** From here up the map fills the window beside the list of places. */
@@ -8,11 +8,7 @@ const STORAGE_KEY = 'ghumakkad_trip_v3';
 /** From before the 3D map: its places are kept, its look and size are not. */
 const OLD_KEY = 'ghumakkad_trip_v2';
 
-const sampleStop = (name: string, lat: number, lon: number, mode: TripMode | '') =>
-  newStop({ query: name, name, country: 'IN', lat, lon, mode });
-
 const defaultTrip = (): TripData => ({
-  isSample: true,
   settings: {
     title: '',
     style: 'journal',
@@ -23,26 +19,21 @@ const defaultTrip = (): TripData => ({
     showCities: true,
     showBorders: true,
   },
-  stops: [
-    sampleStop('Delhi', 28.652, 77.231, ''),
-    sampleStop('Agra', 27.183, 78.017, 'train'),
-    sampleStop('Jaipur', 26.92, 75.788, 'bus'),
-    sampleStop('Udaipur', 24.571, 73.692, 'bus'),
-    sampleStop('Mumbai', 19.073, 72.883, 'flight'),
-    sampleStop('Goa', 15.39, 73.82, 'train'),
-  ],
+  stops: [newStop(), newStop()],
 });
 
 function loadTrip(): TripData {
   const base = defaultTrip();
   try {
     const current = localStorage.getItem(STORAGE_KEY);
-    const saved = JSON.parse(current ?? localStorage.getItem(OLD_KEY) ?? 'null') as Partial<TripData> | null;
+    const saved = JSON.parse(current ?? localStorage.getItem(OLD_KEY) ?? 'null') as
+      | (Partial<TripData> & { isSample?: boolean })
+      | null;
     if (!saved || !Array.isArray(saved.stops)) return base;
     return {
-      stops: saved.stops.map((s) => newStop(s)),
+      // Visitors used to start with a sample trip. One that was never edited is not theirs, so it goes
+      stops: saved.isSample ? base.stops : saved.stops.map((s) => newStop(s)),
       settings: current ? { ...base.settings, ...saved.settings } : { ...base.settings, title: saved.settings?.title ?? '' },
-      isSample: Boolean(saved.isSample),
     };
   } catch {
     return base;
@@ -68,7 +59,7 @@ export function useTripStore() {
   );
 
   const setStops = useCallback(
-    (stops: TripStop[]) => setTrip((prev) => ({ ...prev, stops, isSample: false })),
+    (stops: TripStop[]) => setTrip((prev) => ({ ...prev, stops })),
     []
   );
 

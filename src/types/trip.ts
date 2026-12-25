@@ -37,7 +37,6 @@ export interface TripSettings {
 export interface TripData {
   stops: TripStop[];
   settings: TripSettings;
-  isSample: boolean;
 }
 
 export const TRIP_MODES: Array<{ key: TripMode; label: string }> = [

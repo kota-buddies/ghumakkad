@@ -1,5 +1,4 @@
 import type { PlacedStop, TripMode } from '../types/trip';
-import { SAMPLE_ROADS } from '../data/sampleRoads';
 
 /** A real road between two stops, from OpenStreetMap data. */
 export interface RoadLeg {
@@ -24,7 +23,7 @@ export const roadKey = (from: PlacedStop, to: PlacedStop) =>
   [from.lon, from.lat, to.lon, to.lat].map((n) => n.toFixed(3)).join(',');
 
 /** null means "asked, and there is no road". */
-const roads = new Map<string, RoadLeg | null>(Object.entries(SAMPLE_ROADS));
+const roads = new Map<string, RoadLeg | null>();
 try {
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]') as Array<[string, RoadLeg | null]>;
   saved.forEach(([key, leg]) => roads.set(key, leg));
@@ -34,8 +33,7 @@ try {
 
 const save = () => {
   try {
-    const own = [...roads].filter(([key]) => !(key in SAMPLE_ROADS));
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(own.slice(-MAX_SAVED)));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify([...roads].slice(-MAX_SAVED)));
   } catch {
     // Storage full: they are fetched again next time
   }
