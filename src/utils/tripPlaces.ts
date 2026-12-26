@@ -124,7 +124,8 @@ export function resolveStop(index: PlaceIndex, stop: TripStop, near?: Point): Tr
 }
 
 const MODE_WORDS: Record<string, TripMode> = {
-  flight: 'flight', plane: 'flight', air: 'flight', train: 'train', bus: 'bus', car: 'car', taxi: 'car',
+  flight: 'flight', plane: 'flight', air: 'flight', helicopter: 'helicopter',
+  chopper: 'helicopter', heli: 'helicopter', train: 'train', bus: 'bus', car: 'car', taxi: 'car',
   cab: 'car', road: 'car', bike: 'bike', motorbike: 'bike', boat: 'boat', ferry: 'boat', ship: 'boat',
   foot: 'walk', walk: 'walk',
 };

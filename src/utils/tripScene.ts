@@ -200,7 +200,7 @@ class TripStage {
     if (travelling) {
       const leg = legs[m.stop];
       const lift = Math.sin(Math.PI * m.p);
-      const s = (leg.mode === 'flight' ? 1.9 : 1.6) * unit * clamp(Math.min(m.raw, 1 - m.raw) * 12);
+      const s = (leg.mode === 'flight' ? 1.9 : leg.mode === 'helicopter' ? 1.75 : 1.6) * unit * clamp(Math.min(m.raw, 1 - m.raw) * 12);
       this.fleet(leg.mode).forEach((g, i) => {
         const spot = placeOnLeg(leg, m.along, (-68 * i * s) / view.scale, ((leg.mode === 'train' ? 24 : 40) * Math.max(s, 0.4)) / view.scale);
         // Coaches come out of the station one after another
@@ -214,6 +214,13 @@ class TripStage {
           // Nose up on the climb, down on the descent, wings tipped into the turn
           const ahead = placeOnLeg(leg, m.along, 150 / view.scale, 40 / view.scale).heading - spot.heading;
           g.rotation.set(Math.max(-0.5, Math.min(0.5, Math.atan2(Math.sin(ahead), Math.cos(ahead)) * 1.6)), -spot.heading, 0.24 * Math.cos(Math.PI * m.p), 'YZX');
+        } else if (leg.mode === 'helicopter') {
+          // Straight up, nose down while it moves forward, then straight down
+          const up = clamp(Math.min(m.p, 1 - m.p) * 5);
+          g.position.y = 4 + 130 * unit * up * (2 - up) + Math.sin(t * 3) * 4 * up;
+          g.rotation.set(Math.sin(t * 2.1) * 0.05 * up, -spot.heading, -0.16 * up, 'YZX');
+          g.getObjectByName('rotor')!.rotation.y = t * 23;
+          g.getObjectByName('tailRotor')!.rotation.z = t * 29;
         } else if (leg.mode === 'walk') {
           const step = Math.sin(t * 11);
           g.position.y = 1 + Math.abs(step) * 5;

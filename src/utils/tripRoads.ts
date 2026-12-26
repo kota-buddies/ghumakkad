@@ -17,7 +17,7 @@ const MAX_SAVED = 120;
 /** A stop further than this from any road is on an island or up a mountain: don't trust the route. */
 const MAX_SNAP_METRES = 15000;
 
-export const usesRoads = (mode: TripMode) => mode !== 'flight' && mode !== 'boat';
+export const usesRoads = (mode: TripMode) => mode !== 'flight' && mode !== 'helicopter' && mode !== 'boat';
 
 export const roadKey = (from: PlacedStop, to: PlacedStop) =>
   [from.lon, from.lat, to.lon, to.lat].map((n) => n.toFixed(3)).join(',');

@@ -395,7 +395,7 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
             <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">
               © OpenStreetMap contributors
             </a>
-            ; “~” marks an estimate. Flights and boats are straight-line. Places from{' '}
+            ; “~” marks an estimate. Flights, helicopters and boats are straight-line. Places from{' '}
             <a href="https://www.geonames.org" target="_blank" rel="noreferrer" className="underline">
               GeoNames
             </a>{' '}

@@ -1,4 +1,4 @@
-export type TripMode = 'flight' | 'train' | 'bus' | 'car' | 'bike' | 'boat' | 'walk';
+export type TripMode = 'flight' | 'helicopter' | 'train' | 'bus' | 'car' | 'bike' | 'boat' | 'walk';
 export type TripStyleKey = 'journal' | 'classic' | 'atlas' | 'green' | 'night' | 'rose' | 'paper';
 /** 'full' takes the shape of the window; it is only offered on wide screens. */
 export type TripShape = 'full' | '16:9' | '4:3' | '1:1' | '4:5' | '9:16';
@@ -39,8 +39,9 @@ export interface TripData {
   settings: TripSettings;
 }
 
-export const TRIP_MODES: Array<{ key: TripMode; label: string }> = [
+export const TRIP_MODES: Array<{ key: TripMode; label: string; /** Shown once picked, where the box is narrow. */ short?: string }> = [
   { key: 'flight', label: 'Flight' },
+  { key: 'helicopter', label: 'Helicopter', short: 'Heli' },
   { key: 'train', label: 'Train' },
   { key: 'bus', label: 'Bus' },
   { key: 'car', label: 'Car' },

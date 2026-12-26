@@ -154,7 +154,7 @@ export const TripStopRow: React.FC<TripStopRowProps> = ({
               >
                 {TRIP_MODES.map((m) => (
                   <option key={m.key} value={m.key}>
-                    {m.label}
+                    {(m.key === mode && m.short) || m.label}
                   </option>
                 ))}
               </select>

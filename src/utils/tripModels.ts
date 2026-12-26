@@ -137,6 +137,36 @@ const VEHICLES: Record<TripMode | 'coach', (m: Model) => void> = {
     }
     m.box(GLASS, 10, 6, 17, 42, 17, 0, 3);
   },
+  helicopter: (m) => {
+    // Skids
+    for (const z of [-15, 15]) {
+      m.box('#2B2A33', 62, 4, 4, 4, 0, z, 2);
+      for (const x of [-12, 18]) m.box('#2B2A33', 4, 12, 4, x, 3, z * 0.85);
+    }
+    const cabin = m.ball('#7A4DFF', 21, 4, 9);
+    cabin.scale.set(1.5, 0.92, 0.95);
+    const glass = m.ball(GLASS, 17, 18, 14);
+    glass.scale.set(1.12, 0.86, 0.98);
+    m.box('#FFD23F', 44, 5, 40.6, -4, 22, 0, 2);
+    const boom = m.tube('#7A4DFF', 4, 9, 54, -48, 5);
+    boom.rotation.z = Math.PI / 2;
+    m.box('#FFD23F', 13, 26, 4, -74, 28).rotation.z = 0.35;
+    m.box('#FFD23F', 9, 3, 28, -66, 32, 0, 1);
+    m.box('#7A4DFF', 26, 8, 18, -2, 46, 0, 4);
+    m.tube('#2B2A33', 3, 3, 14, 0, 50);
+    const rotor = new Model();
+    rotor.name = 'rotor';
+    rotor.box('#2B2A33', 124, 2.5, 8, 0, 0, 0, 1);
+    rotor.box('#2B2A33', 8, 2.5, 124, 0, 0, 0, 1);
+    rotor.ball('#FFD23F', 5, 0, -2);
+    rotor.position.y = 63;
+    m.add(rotor);
+    const tail = new Model();
+    tail.name = 'tailRotor';
+    tail.box('#2B2A33', 32, 4, 2, 0, -2, 0);
+    tail.position.set(-76, 40, 5);
+    m.add(tail);
+  },
   walk: (m) => {
     m.box('#2F6BFF', 9, 22, 8, 0, 0, -7, 3).name = 'legL';
     m.box('#2F6BFF', 9, 22, 8, 0, 0, 7, 3).name = 'legR';

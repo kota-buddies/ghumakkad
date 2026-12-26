@@ -304,7 +304,7 @@ function seenLayers({ map, originX: x, originY: y }: TripRoute, seen: Box, scale
 // Route
 // ---------------------------------------------------------------------------
 
-/** Flights and boats arc; road and rail wander a little so they don't look ruled. */
+/** Flights, helicopters and boats arc; road and rail wander a little so they don't look ruled. */
 function legPath(from: Camera, to: Camera, mode: TripMode, index: number) {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
@@ -315,7 +315,7 @@ function legPath(from: Camera, to: Camera, mode: TripMode, index: number) {
     nx = -nx;
     ny = -ny;
   }
-  const arc = mode === 'flight' ? 0.2 : mode === 'boat' ? 0.13 : 0;
+  const arc = mode === 'flight' ? 0.2 : mode === 'boat' ? 0.13 : mode === 'helicopter' ? 0.1 : 0;
   const wander = arc ? 0 : mode === 'train' || mode === 'bus' ? 0.03 : 0.045;
   const sign = index % 2 ? 1 : -1;
   const points: Array<[number, number]> = [];
@@ -384,7 +384,7 @@ function roadPath(from: Camera, to: Camera, line: Array<[number, number]>) {
   return { points, lengths };
 }
 
-/** Road distance for land travel, great-circle distance for flights and boats. */
+/** Road distance for land travel, great-circle distance for flights, helicopters and boats. */
 function measureLeg(from: PlacedStop, to: PlacedStop) {
   const mode = to.mode || defaultMode(from, to);
   const straight = distanceKm(from, to);
@@ -819,6 +819,25 @@ function drawVehicle(c: Ctx, mode: TripMode | 'coach', p: number) {
       body('#FFFFFF', true);
       break;
     }
+    case 'helicopter':
+      roundRect(c, -66, -5, 50, 10, 4);
+      body('#7A4DFF', true);
+      roundRect(c, -70, -16, 9, 32, 4);
+      body('#FFD23F', true);
+      c.beginPath();
+      c.ellipse(4, 0, 34, 22, 0, 0, TAU);
+      body('#7A4DFF', true);
+      c.beginPath();
+      c.ellipse(20, 0, 13, 14, 0, 0, TAU);
+      body('#26343A');
+      c.save();
+      c.rotate(p * 90);
+      for (const [x, y] of [[-58, -4], [-4, -58]]) {
+        roundRect(c, x, y, x === -4 ? 8 : 116, x === -4 ? 116 : 8, 4);
+        body(INK);
+      }
+      c.restore();
+      break;
     case 'car':
       wheels([-30, 14], 18, 27);
       roundRect(c, -46, -23, 92, 46, 16);
@@ -1092,7 +1111,7 @@ export function paintMap(c: Ctx, route: TripRoute, look: TripLook, m: Moment, t:
     c.globalAlpha = 1;
     c.strokeStyle = routeColor;
     c.lineWidth = solid ? 15 : 9;
-    if (leg.mode === 'flight') c.setLineDash([20, 17]);
+    if (leg.mode === 'flight' || leg.mode === 'helicopter') c.setLineDash([20, 17]);
     else if (leg.mode === 'boat' || leg.mode === 'walk') c.setLineDash([1, 17]);
     c.stroke();
     c.setLineDash([]);
@@ -1183,7 +1202,7 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
     const leg = legs[m.stop];
     const { mode } = leg;
     const lift = Math.sin(Math.PI * m.p);
-    const size = (mode === 'flight' ? 1.4 + 0.45 * lift : 1.3) * clamp(Math.min(m.raw, 1 - m.raw) * 14 + 0.35);
+    const size = (mode === 'flight' || mode === 'helicopter' ? 1.4 + 0.45 * lift : 1.3) * clamp(Math.min(m.raw, 1 - m.raw) * 14 + 0.35);
     // Where a part of the vehicle sits, `offset` ahead of the middle, and which way the path runs under it
     const unit = size / camera.scale;
     const place = (offset: number, half: number) => {
