@@ -8,6 +8,21 @@ const STORAGE_KEY = 'ghumakkad_trip_v3';
 /** From before the 3D map: its places are kept, its look and size are not. */
 const OLD_KEY = 'ghumakkad_trip_v2';
 
+/** Old spellings from the place list, since corrected; stops saved with them get the right name. */
+const RENAMED: Record<string, string> = {
+  Chittaurgarh: 'Chittorgarh',
+  'Dehra Dun': 'Dehradun',
+  Gurgaon: 'Gurugram',
+  Bhubaneshwar: 'Bhubaneswar',
+  Tanjore: 'Thanjavur',
+  Kulu: 'Kullu',
+  Allahabad: 'Prayagraj',
+  'Naini Tal': 'Nainital',
+  Darjiling: 'Darjeeling',
+};
+const fixName = (s: TripStop): TripStop =>
+  s.country === 'IN' && RENAMED[s.name] ? { ...s, name: RENAMED[s.name], query: s.query === s.name ? RENAMED[s.name] : s.query } : s;
+
 const defaultTrip = (): TripData => ({
   settings: {
     title: '',
@@ -18,6 +33,7 @@ const defaultTrip = (): TripData => ({
     showDistance: true,
     showCities: true,
     showBorders: true,
+    autoPhotos: true,
   },
   stops: [newStop(), newStop()],
 });
@@ -32,7 +48,7 @@ function loadTrip(): TripData {
     if (!saved || !Array.isArray(saved.stops)) return base;
     return {
       // Visitors used to start with a sample trip. One that was never edited is not theirs, so it goes
-      stops: saved.isSample ? base.stops : saved.stops.map((s) => newStop(s)),
+      stops: saved.isSample ? base.stops : saved.stops.map((s) => fixName(newStop(s))),
       settings: current ? { ...base.settings, ...saved.settings } : { ...base.settings, title: saved.settings?.title ?? '' },
     };
   } catch {

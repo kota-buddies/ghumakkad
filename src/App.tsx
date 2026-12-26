@@ -91,7 +91,7 @@ export default function App() {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-[#F6F7F5] p-6">
         <div className="w-10 h-10 rounded-full border-2 border-[#DCE2DB] border-t-[#16804D] animate-spin" />
-        <p className="mt-4 font-display text-base font-semibold text-[#111915]">MapMasala</p>
+        <p className="mt-4 font-display text-base font-semibold text-[#111915]">SafarStory</p>
         <p className="text-xs text-[#6B766F] mt-1">Loading India states &amp; districts…</p>
       </div>
     );

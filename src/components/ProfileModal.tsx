@@ -82,7 +82,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ profile, onSave, onC
             <p className="text-[11px] text-[#6B766F] mb-3">
               Applies instantly to all visited states, districts, and your Share Card.
             </p>
-            <div className="grid grid-cols-6 gap-2">
+            <div className="grid grid-cols-7 gap-2">
               {MAP_COLOR_LIST.map((theme) => {
                 const isSelected = mapColor === theme.key;
                 return (

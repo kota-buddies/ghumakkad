@@ -123,7 +123,7 @@ export function drawShareCard(c: CanvasRenderingContext2D, p: ShareCardParams) {
   c.textBaseline = 'alphabetic';
   c.fillStyle = INK;
   c.font = `800 84px ${DISPLAY}`;
-  c.fillText('MapMasala', 72, 160);
+  c.fillText('SafarStory', 72, 160);
 
   drawIndia(c, p);
 

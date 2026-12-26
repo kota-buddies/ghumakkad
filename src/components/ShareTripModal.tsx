@@ -39,7 +39,7 @@ export const ShareTripModal: React.FC<ShareTripModalProps> = ({ route, look, acc
       if (!active) return;
       if (blob) {
         url = URL.createObjectURL(blob);
-        setPicture({ file: new File([blob], 'mapmasala-trip.png', { type: 'image/png' }), url });
+        setPicture({ file: new File([blob], 'safarstory-trip.png', { type: 'image/png' }), url });
       }
       // Started right away, so it is often ready by the time someone taps Save
       void makeVideo();
@@ -71,7 +71,7 @@ export const ShareTripModal: React.FC<ShareTripModalProps> = ({ route, look, acc
     }
     if (abort.signal.aborted) return;
     setProgress(null);
-    if (blob) setVideo(new File([blob], `mapmasala-trip.${blob.type.split('/')[1]}`, { type: blob.type }));
+    if (blob) setVideo(new File([blob], `safarstory-trip.${blob.type.split('/')[1]}`, { type: blob.type }));
     else setFailed(true);
   };
 

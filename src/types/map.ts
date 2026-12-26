@@ -1,7 +1,7 @@
 import type { Feature, Geometry, MultiPolygon, Polygon } from 'geojson';
 
 export type MapLayerMode = 'state' | 'district';
-export type MapColorKey = 'saffron' | 'emerald' | 'cobalt' | 'crimson' | 'violet' | 'teal';
+export type MapColorKey = 'saffron' | 'emerald' | 'cobalt' | 'crimson' | 'violet' | 'teal' | 'bubblegum';
 
 export interface StateProperties {
   id: string;

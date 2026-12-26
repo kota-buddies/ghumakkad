@@ -1,6 +1,7 @@
 import { drawLabelLine, finalLabels } from './labelLayout';
 import type { PlacedStop, TripMode, TripSettings, TripSize, TripStop, TripStyleKey } from '../types/trip';
 import type { PlaceIndex, PlaceRow } from './tripPlaces';
+import type { StopPhoto } from './tripPhotos';
 import { buildPlaceIndex, defaultMode, distanceKm, formatDistance, isPlaced, newStop } from './tripPlaces';
 import { getRoad, usesRoads } from './tripRoads';
 
@@ -22,6 +23,27 @@ export const TEXT_FONT = '"Plus Jakarta Sans", system-ui, sans-serif';
 export const DISPLAY_FONT = '"Bricolage Grotesque", system-ui, sans-serif';
 const HAND_FONT = '"Caveat", "Bradley Hand", cursive';
 export const INK = '#111915';
+/** The modern look of each map style: sticker coasts, sparkly seas, pill labels and gradient cards. */
+export interface StyleKit {
+  /** Text on labels, sea names and cards */
+  ink: string;
+  /** Label borders, sticker outlines and the hearts in the sea */
+  pop: string;
+  /** Soft drop shadow under labels and captions */
+  shadow: string;
+  /** Rim around the land */
+  coast: string;
+  /** Sea gradient, after the style's own sea colour */
+  sky: [string, string];
+  card: [string, string, string];
+  pill: string;
+  /** Beside the arrival caption (top right, left) and after the title on the end card */
+  emoji: [string, string];
+  /** Body and stripe colours of the bus, car, train and helicopter */
+  ride: [string, string];
+  /** Distance pill fades from `pop` into `shadow` instead of staying solid */
+  fade?: boolean;
+}
 
 type Box = [number, number, number, number];
 type Coords = ArrayLike<number>;
@@ -116,15 +138,17 @@ export interface TripRoute {
 
 export const TRIP_STYLES: Record<
   TripStyleKey,
-  { label: string; sea: string; shallow: string; land: string; border: string; state: string; city: string; road: string; highway: string; haze: string; ink?: string; side?: string }
+  { label: string; sea: string; shallow: string; land: string; border: string; state: string; city: string; road: string; highway: string; haze: string; ink?: string; side?: string; dark?: boolean; /** Route line and pins */ route: string; kit: StyleKit }
 > = {
-  journal: { label: 'Toy', sea: '#5CCBCB', shallow: '#93E0DB', land: '#FFF1D2', border: '#CF9A63', state: '#EED7A8', city: '#8A6A45', road: '#FFFAEC', highway: '#FFD27A', haze: '#D6F4EF', ink: '#4A3B52', side: '#E79A5B' },
-  classic: { label: 'Classic', sea: '#8FD3F4', shallow: '#B4E3F9', land: '#E6F2DA', border: '#8A9A86', state: '#BCCDB4', city: '#4F5F55', road: '#FFFFFF', highway: '#FFD98A', haze: '#DDF3FC' },
-  atlas: { label: 'Atlas', sea: '#86CBDD', shallow: '#AEDFE8', land: '#F8EDCF', border: '#A5774C', state: '#DFCCA2', city: '#6D5A3B', road: '#FFFAEC', highway: '#F0D49A', haze: '#DDF1F2' },
-  green: { label: 'Green', sea: '#3F9DBF', shallow: '#6FBDD4', land: '#CFE2A4', border: '#5F7D3A', state: '#B2CB84', city: '#3F5426', road: '#E3F0C4', highway: '#F2E6A0', haze: '#C4E3E6' },
-  night: { label: 'Night', sea: '#0B1830', shallow: '#142A4E', land: '#2A4168', border: '#8AA3CB', state: '#3B5580', city: '#B6C7E4', road: '#334C76', highway: '#4A6796', haze: '#1B2C52' },
-  rose: { label: 'Rose', sea: '#F2B3BD', shallow: '#F8CCD2', land: '#FFF5EF', border: '#B5667A', state: '#F0D5D0', city: '#8A4A5B', road: '#FBE6E1', highway: '#F5CFC6', haze: '#FBE1E3' },
-  paper: { label: 'Paper', sea: '#DCDCD8', shallow: '#E8E8E5', land: '#FFFFFF', border: '#777777', state: '#DDDDDD', city: '#666666', road: '#F0F0F0', highway: '#DADADA', haze: '#F1F1EF' },
+  journal: { label: 'Toy', route: '#FF5A5F', sea: '#5CCBCB', shallow: '#93E0DB', land: '#FFF1D2', border: '#CF9A63', state: '#EED7A8', city: '#8A6A45', road: '#FFFAEC', highway: '#FFD27A', haze: '#D6F4EF', ink: '#4A3B52', side: '#E79A5B', kit: { ink: '#4A3B52', pop: '#F2683A', shadow: '#F2B680', coast: '#FFFFFF', sky: ['#8FE3D6', '#FFE7B8'], card: ['#FFE1B8', '#FFC9A8', '#A8EBDD'], pill: '#FFFFFF', emoji: ['🧸', '🎈'], ride: ['#F2683A', '#FFD27A'] } },
+  classic: { label: 'Classic', route: '#2F7BFF', sea: '#8FD3F4', shallow: '#B4E3F9', land: '#E6F2DA', border: '#8A9A86', state: '#BCCDB4', city: '#4F5F55', road: '#FFFFFF', highway: '#FFD98A', haze: '#DDF3FC', kit: { ink: '#2F4A5C', pop: '#3FA9F5', shadow: '#9CCBE6', coast: '#FFFFFF', sky: ['#BDE6FA', '#E6F7D9'], card: ['#DDF3FC', '#C8E8FF', '#E6F2DA'], pill: '#FFFFFF', emoji: ['🗺️', '☁️'], ride: ['#3FA9F5', '#FFD98A'] } },
+  atlas: { label: 'Atlas', route: '#D2453A', sea: '#86CBDD', shallow: '#AEDFE8', land: '#F8EDCF', border: '#A5774C', state: '#DFCCA2', city: '#6D5A3B', road: '#FFFAEC', highway: '#F0D49A', haze: '#DDF1F2', kit: { ink: '#5A4630', pop: '#C9843D', shadow: '#D9BE8E', coast: '#FFFFFF', sky: ['#B5E0EA', '#F8E6C4'], card: ['#F8EDCF', '#F3D9B0', '#CFEAF0'], pill: '#FFFFFF', emoji: ['🧭', '📍'], ride: ['#C9843D', '#86CBDD'] } },
+  green: { label: 'Green', route: '#FF7A1A', sea: '#3F9DBF', shallow: '#6FBDD4', land: '#CFE2A4', border: '#5F7D3A', state: '#B2CB84', city: '#3F5426', road: '#E3F0C4', highway: '#F2E6A0', haze: '#C4E3E6', kit: { ink: '#2E4220', pop: '#5DA832', shadow: '#A8C98A', coast: '#F4FBE6', sky: ['#6FC2C9', '#CFE8A8'], card: ['#E3F0C4', '#CFE6B0', '#BFE3E6'], pill: '#FFFFFF', emoji: ['🌿', '🌴'], ride: ['#5DA832', '#F2E6A0'] } },
+  night: { label: 'Night', route: '#FFD24A', sea: '#0B1830', shallow: '#142A4E', land: '#2A4168', border: '#8AA3CB', state: '#3B5580', city: '#B6C7E4', road: '#334C76', highway: '#4A6796', haze: '#1B2C52', dark: true, kit: { ink: '#FFFFFF', pop: '#7DA8FF', shadow: '#05091A', coast: '#7DA8FF', sky: ['#1E1A4A', '#2A1E5C'], card: ['#24305A', '#3A2C6E', '#1B3A5C'], pill: '#1E2B4E', emoji: ['🌙', '⭐'], ride: ['#7DA8FF', '#FFE28A'] } },
+  rose: { label: 'Rose', route: '#C2185B', sea: '#F2B3BD', shallow: '#F8CCD2', land: '#FFF5EF', border: '#B5667A', state: '#F0D5D0', city: '#8A4A5B', road: '#FBE6E1', highway: '#F5CFC6', haze: '#FBE1E3', kit: { ink: '#7A3A4E', pop: '#D9507A', shadow: '#F0A8B8', coast: '#FFFFFF', sky: ['#F8C9D4', '#FFE4D6'], card: ['#FFE4E8', '#F8CCD8', '#FFE9D6'], pill: '#FFFFFF', emoji: ['🌸', '🎀'], ride: ['#D9507A', '#FFE4D6'] } },
+  /** Gen Z: cute pastel — lavender sea, milky-pink land, bubblegum edges, butter highways, mint route */
+  genz: { label: 'Gen Z', sea: '#C9B6FF', shallow: '#DFD3FF', land: '#FFF3F8', border: '#FF8FC7', state: '#FFD3E6', city: '#7A4E8C', road: '#FFFFFF', highway: '#FFE38A', haze: '#ECE3FF', ink: '#8A6BD1', side: '#FFB0D4', route: '#3FCFA0', kit: { ink: '#5B3A8C', pop: '#FF7DBE', shadow: '#B79CFF', coast: '#FFFFFF', sky: ['#F6C8EC', '#BDEBFF'], card: ['#FFC9E5', '#DCCBFF', '#BFF3E2'], pill: '#FFFFFF', emoji: ['✨', '💖'], ride: ['#FF7DBE', '#7FE6C4'], fade: true } },
+  paper: { label: 'Paper', route: '#E5383B', sea: '#DCDCD8', shallow: '#E8E8E5', land: '#FFFFFF', border: '#777777', state: '#DDDDDD', city: '#666666', road: '#F0F0F0', highway: '#DADADA', haze: '#F1F1EF', kit: { ink: '#222222', pop: '#222222', shadow: '#9A9A9A', coast: '#FFFFFF', sky: ['#E8E8E5', '#F4F4F2'], card: ['#FFFFFF', '#F1F1EF', '#E8E8E5'], pill: '#FFFFFF', emoji: ['✏️', '📌'], ride: ['#222222', '#E8E8E5'] } },
 };
 
 export const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
@@ -704,41 +728,59 @@ export const SEAS: Array<[string, number, number]> = [
 /** Zoomed out further than this, sea names and boats would crowd each other. */
 export const SEAS_FROM = 0.006;
 
-/** Small waves that rock in place. They stay put on the map, and finer ones appear while zooming in. */
-function drawWaves(c: Ctx, camera: Camera, w: number, h: number, cx: number, cy: number, t: number, color: string) {
+/** Gen Z sea: twinkling sparkles, hearts and dots pinned to the map instead of waves. */
+function drawSparkles(c: Ctx, camera: Camera, w: number, h: number, cx: number, cy: number, t: number, kit: StyleKit) {
   const level = Math.log2(125 / camera.scale);
   const step = 2 ** Math.floor(level);
-  const fade = 1 - (level - Math.floor(level));
   const left = Math.floor((camera.x - cx / camera.scale) / step) - 1;
   const top = Math.floor((camera.y - cy / camera.scale) / step) - 1;
   const across = w / camera.scale / step + 3;
   const down = h / camera.scale / step + 3;
-  c.strokeStyle = color;
-  c.lineWidth = 3.5;
-  for (const main of [true, false]) {
-    c.globalAlpha = main ? 0.75 : 0.75 * fade;
-    c.beginPath();
-    for (let i = left; i <= left + across; i++) {
-      for (let j = top; j <= top + down; j++) {
-        if ((i % 2 === 0 && j % 2 === 0) !== main) continue;
-        // Scatter by map position, so the pattern neither looks like a grid nor swims
-        const seed = Math.sin((i * step * 12.9898 + j * step * 78.233) / 97) * 43758.5453;
-        const n = seed - Math.floor(seed);
-        const x = (i * step - camera.x) * camera.scale + cx + (n - 0.5) * 70 + Math.sin(t * 1.6 + n * TAU) * 7;
-        const y = (j * step - camera.y) * camera.scale + cy + (((n * 7) % 1) - 0.5) * 60;
-        const lift = 7 + Math.sin(t * 2.2 + n * 20) * 3;
-        c.moveTo(x - 24, y);
-        c.quadraticCurveTo(x - 12, y - lift, x, y);
-        c.quadraticCurveTo(x + 12, y + lift, x + 24, y);
+  for (let i = left; i <= left + across; i++) {
+    for (let j = top; j <= top + down; j++) {
+      const seed = Math.sin((i * step * 12.9898 + j * step * 78.233) / 97) * 43758.5453;
+      const n = seed - Math.floor(seed);
+      const x = (i * step - camera.x) * camera.scale + cx + (n - 0.5) * 80;
+      const y = (j * step - camera.y) * camera.scale + cy + (((n * 7) % 1) - 0.5) * 70 + Math.sin(t * 1.4 + n * TAU) * 5;
+      const twinkle = 0.55 + 0.45 * Math.sin(t * 2.6 + n * 40);
+      const kind = Math.floor(n * 9) % 3;
+      c.save();
+      c.translate(x, y);
+      c.globalAlpha = 0.85 * twinkle;
+      c.fillStyle = kind === 1 ? kit.pop : kit.coast;
+      if (kind === 0) {
+        // Four-point sparkle
+        const r = 13 + 5 * twinkle;
+        c.rotate(n * 0.6);
+        c.beginPath();
+        c.moveTo(0, -r);
+        c.quadraticCurveTo(0, 0, r, 0);
+        c.quadraticCurveTo(0, 0, 0, r);
+        c.quadraticCurveTo(0, 0, -r, 0);
+        c.quadraticCurveTo(0, 0, 0, -r);
+        c.fill();
+      } else if (kind === 1) {
+        // Tiny heart
+        const r = 7;
+        c.rotate((n - 0.5) * 0.5);
+        c.beginPath();
+        c.moveTo(0, r * 1.2);
+        c.bezierCurveTo(-r * 2, -r * 0.2, -r * 0.9, -r * 1.7, 0, -r * 0.5);
+        c.bezierCurveTo(r * 0.9, -r * 1.7, r * 2, -r * 0.2, 0, r * 1.2);
+        c.fill();
+      } else {
+        c.beginPath();
+        c.arc(0, 0, 4.5, 0, TAU);
+        c.fill();
       }
+      c.restore();
     }
-    c.stroke();
   }
   c.globalAlpha = 1;
 }
 
 /** Sea names with a little sailing boat above each. */
-function drawSeas(c: Ctx, X: (x: number) => number, Y: (y: number) => number, w: number, h: number, t: number, ink: string, boats: boolean) {
+function drawSeas(c: Ctx, X: (x: number) => number, Y: (y: number) => number, w: number, h: number, t: number, ink: string, boats: boolean, nameColor = '#23767C') {
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   c.font = `600 46px ${HAND_FONT}`;
@@ -747,7 +789,7 @@ function drawSeas(c: Ctx, X: (x: number) => number, Y: (y: number) => number, w:
       const x = X(mercatorX(lon) + shift);
       const y = Y(mercatorY(lat));
       if (x < -160 || x > w + 160 || y < -120 || y > h + 60) continue;
-      c.fillStyle = '#23767C';
+      c.fillStyle = nameColor;
       c.fillText(name, x, y);
       if (!boats) continue;
       c.save();
@@ -915,7 +957,7 @@ function drawVehicle(c: Ctx, mode: TripMode | 'coach', p: number) {
 }
 
 /** Closing card: countries, places and distance, in the same sunset colours as the share card. */
-export function drawCard(c: Ctx, w: number, h: number, title: string, columns: Array<[string, string]>, alpha: number) {
+export function drawCard(c: Ctx, w: number, h: number, title: string, columns: Array<[string, string]>, alpha: number, kit?: StyleKit) {
   const numberFont = `800 84px ${DISPLAY_FONT}`;
   const labelFont = `600 34px ${TEXT_FONT}`;
   const titleFont = `800 60px ${DISPLAY_FONT}`;
@@ -938,35 +980,50 @@ export function drawCard(c: Ctx, w: number, h: number, title: string, columns: A
   c.scale(zoom, zoom);
   c.translate(-cardW / 2, 0);
   roundRect(c, 4, 10, cardW, cardH, 32);
-  c.fillStyle = 'rgba(0,0,0,0.22)';
+  c.fillStyle = kit ? kit.shadow : 'rgba(0,0,0,0.22)';
+  if (kit) c.globalAlpha = alpha * 0.6;
   c.fill();
   const sunset = c.createLinearGradient(0, 0, cardW * 0.5, cardH * 1.6);
-  sunset.addColorStop(0, '#2A1235');
-  sunset.addColorStop(0.45, '#6E2B2F');
-  sunset.addColorStop(1, '#99432B');
-  roundRect(c, 0, 0, cardW, cardH, 32);
+  c.globalAlpha = alpha;
+  if (kit) {
+    kit.card.forEach((color, i) => sunset.addColorStop(i / 2, color));
+  } else {
+    sunset.addColorStop(0, '#2A1235');
+    sunset.addColorStop(0.45, '#6E2B2F');
+    sunset.addColorStop(1, '#99432B');
+  }
+  roundRect(c, 0, 0, cardW, cardH, kit ? 48 : 32);
   c.fillStyle = sunset;
   c.fill();
+  if (kit) {
+    c.lineWidth = 6;
+    c.strokeStyle = kit.coast;
+    c.stroke();
+  }
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   if (title) {
     c.font = titleFont;
-    c.fillStyle = '#FFFFFF';
-    c.fillText(title, cardW / 2, 62, cardW - 80);
+    c.fillStyle = kit ? kit.ink : '#FFFFFF';
+    c.fillText(kit ? `${title} ${kit.emoji[0]}` : title, cardW / 2, 62, cardW - 80);
   }
   const top = title ? 96 : 0;
   let x = (cardW - rowWidth) / 2;
   columns.forEach(([value, label], i) => {
     if (i) {
-      c.fillStyle = 'rgba(255,255,255,0.22)';
+      c.fillStyle = kit ? kit.ink : 'rgba(255,255,255,0.22)';
+      if (kit) c.globalAlpha = alpha * 0.18;
       c.fillRect(x - 1, top + 38, 2, 98);
+      c.globalAlpha = alpha;
     }
-    c.fillStyle = '#FCD8A8';
+    c.fillStyle = kit ? kit.ink : '#FCD8A8';
     c.font = numberFont;
     c.fillText(value, x + widths[i] / 2, top + 72);
-    c.fillStyle = 'rgba(255,244,232,0.9)';
+    c.fillStyle = kit ? kit.ink : 'rgba(255,244,232,0.9)';
+    if (kit) c.globalAlpha = alpha * 0.75;
     c.font = labelFont;
     c.fillText(label, x + widths[i] / 2, top + 132);
+    c.globalAlpha = alpha;
     x += widths[i];
   });
   c.restore();
@@ -975,6 +1032,8 @@ export function drawCard(c: Ctx, w: number, h: number, title: string, columns: A
 export interface TripLook {
   settings: TripSettings;
   routeColor: string;
+  /** The photo shown when arriving at a stop */
+  photo?: (stop: TripStop) => StopPhoto | undefined;
 }
 
 /** Draws the video at `t` seconds, filling the canvas. */
@@ -1002,6 +1061,12 @@ export function paintMap(c: Ctx, route: TripRoute, look: TripLook, m: Moment, t:
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.globalAlpha = 1;
   c.fillStyle = style.sea;
+  const { kit } = style;
+  const sky = c.createLinearGradient(0, 0, c.canvas.width, c.canvas.height);
+  sky.addColorStop(0, style.sea);
+  sky.addColorStop(0.55, kit.sky[0]);
+  sky.addColorStop(1, kit.sky[1]);
+  c.fillStyle = sky;
   c.fillRect(0, 0, c.canvas.width, c.canvas.height);
 
   // Map
@@ -1013,10 +1078,8 @@ export function paintMap(c: Ctx, route: TripRoute, look: TripLook, m: Moment, t:
   const layers = seenLayers(route, seen, camera.scale);
   const zoom = camera.scale * k;
   c.lineCap = c.lineJoin = 'round';
-  if (style.ink) {
-    c.setTransform(k, 0, 0, k, 0, 0);
-    drawWaves(c, camera, w, h, cx, cy, t, style.shallow);
-  }
+  c.setTransform(k, 0, 0, k, 0, 0);
+  drawSparkles(c, camera, w, h, cx, cy, t, kit);
   c.setTransform(zoom, 0, 0, zoom, X(route.originX) * k, Y(route.originY) * k);
   c.strokeStyle = style.shallow;
   c.lineWidth = px(22);
@@ -1030,12 +1093,10 @@ export function paintMap(c: Ctx, route: TripRoute, look: TripLook, m: Moment, t:
     }
     c.setTransform(zoom, 0, 0, zoom, X(route.originX) * k, Y(route.originY) * k);
   }
-  if (style.ink) {
-    // Half of this line ends up under the land, leaving a thin inked coast
-    c.strokeStyle = style.ink;
-    c.lineWidth = px(8);
-    c.stroke(layers.land);
-  }
+  // Half of this line ends up under the land, leaving a sticker-like rim
+  c.strokeStyle = kit.coast;
+  c.lineWidth = px(16);
+  c.stroke(layers.land);
   c.fillStyle = style.land;
   c.fill(layers.land, 'evenodd');
   c.fillRect(-WORLD * 2, mercatorY(-84) - route.originY, WORLD * 4, WORLD);
@@ -1067,7 +1128,7 @@ export function paintMap(c: Ctx, route: TripRoute, look: TripLook, m: Moment, t:
 
   // From here on, in design pixels
   c.setTransform(k, 0, 0, k, 0, 0);
-  if (style.ink && camera.scale > SEAS_FROM) drawSeas(c, X, Y, w, h, t, style.ink, !solid);
+  if (camera.scale > SEAS_FROM) drawSeas(c, X, Y, w, h, t, kit.ink, false, kit.ink);
   c.textBaseline = 'middle';
   if (settings.showCities) {
     c.font = `600 25px ${TEXT_FONT}`;
@@ -1104,9 +1165,17 @@ export function paintMap(c: Ctx, route: TripRoute, look: TripLook, m: Moment, t:
       else c.moveTo(X(x), Y(y));
     }
     if (current && travelling) c.lineTo(X(m.x), Y(m.y));
-    c.strokeStyle = style.land;
+    {
+      // Soft glow under the line
+      c.strokeStyle = routeColor;
+      c.globalAlpha = 0.28;
+      c.lineWidth = solid ? 48 : 30;
+      c.stroke();
+      c.globalAlpha = 1;
+    }
+    c.strokeStyle = kit.coast;
     c.lineWidth = solid ? 26 : 17;
-    c.globalAlpha = solid ? 1 : 0.75;
+    c.globalAlpha = 1;
     c.stroke();
     c.globalAlpha = 1;
     c.strokeStyle = routeColor;
@@ -1183,15 +1252,20 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
     c.scale(size, size);
     const x = 0;
     const y = 0;
-    c.globalAlpha = alpha * 0.2;
-    roundRect(c, x + 3, y + 6, l.width, LABEL_HEIGHT, 16);
-    c.fillStyle = '#000000';
+    const { kit } = style;
+    const r = LABEL_HEIGHT / 2;
+    c.globalAlpha = alpha * 0.5;
+    roundRect(c, x + 3, y + 6, l.width, LABEL_HEIGHT, r);
+    c.fillStyle = kit.shadow;
     c.fill();
     c.globalAlpha = alpha;
-    roundRect(c, x, y, l.width, LABEL_HEIGHT, 16);
-    c.fillStyle = '#FFFFFF';
+    roundRect(c, x, y, l.width, LABEL_HEIGHT, r);
+    c.fillStyle = kit.pill;
     c.fill();
-    c.fillStyle = INK;
+    c.strokeStyle = kit.pop;
+    c.lineWidth = 4;
+    c.stroke();
+    c.fillStyle = kit.ink;
     c.font = `700 40px ${TEXT_FONT}`;
     c.textAlign = 'left';
     c.fillText(l.name, x + 18, y + 33);
@@ -1268,7 +1342,7 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
     c.textAlign = 'center';
     c.lineWidth = 14;
     c.strokeStyle = style.land;
-    c.fillStyle = settings.style === 'night' ? '#FFFFFF' : INK;
+    c.fillStyle = TRIP_STYLES[settings.style]?.dark ? '#FFFFFF' : INK;
     const text = formatDistance(leg.km, settings.unit, leg.estimated);
     c.strokeText(text, 0, 1);
     c.fillText(text, 0, 1);
@@ -1276,8 +1350,8 @@ export function drawTripFrame(c: Ctx, route: TripRoute | null, look: TripLook, t
   }
 
   const title = settings.title.trim();
-  if (m.phase === 'intro' && title) drawCard(c, w, h, title, [], 1 - clamp((t - route.intro + 0.3) / 0.3));
+  if (m.phase === 'intro' && title) drawCard(c, w, h, title, [], 1 - clamp((t - route.intro + 0.3) / 0.3), style.kit);
   if (m.phase === 'outro' && m.p > 0.67) {
-    drawCard(c, w, h, title, describeStats(route.stats, settings.unit), clamp(m.p * 3 - 2));
+    drawCard(c, w, h, title, describeStats(route.stats, settings.unit), clamp(m.p * 3 - 2), style.kit);
   }
 }

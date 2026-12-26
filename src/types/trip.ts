@@ -1,5 +1,5 @@
 export type TripMode = 'flight' | 'helicopter' | 'train' | 'bus' | 'car' | 'bike' | 'boat' | 'walk';
-export type TripStyleKey = 'journal' | 'classic' | 'atlas' | 'green' | 'night' | 'rose' | 'paper';
+export type TripStyleKey = 'journal' | 'classic' | 'atlas' | 'green' | 'night' | 'rose' | 'paper' | 'genz';
 /** 'full' takes the shape of the window; it is only offered on wide screens. */
 export type TripShape = 'full' | '16:9' | '4:3' | '1:1' | '4:5' | '9:16';
 export interface TripSize {
@@ -32,6 +32,8 @@ export interface TripSettings {
   showDistance: boolean;
   showCities: boolean;
   showBorders: boolean;
+  /** Stops without a photo of their own get one from Wikipedia */
+  autoPhotos: boolean;
 }
 
 export interface TripData {

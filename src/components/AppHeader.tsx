@@ -38,7 +38,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     <header className="sticky top-0 z-30 bg-[#F6F7F5]/94 backdrop-blur-md border-b border-[#E2E6E1]">
       <div className="px-4 sm:px-6 min-h-15 py-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5">
         <h1 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-[#111915] whitespace-nowrap shrink-0">
-          MapMasala
+          SafarStory
         </h1>
 
         <nav

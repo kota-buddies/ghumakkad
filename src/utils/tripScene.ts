@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import type { TripMode } from '../types/trip';
-import type { Moment, TripLook, TripRoute } from './tripMap';
+import type { Moment, StyleKit, TripLook, TripRoute } from './tripMap';
+import type { StopPhoto } from './tripPhotos';
 import {
   DISPLAY_FONT, INK, LABEL_HEIGHT, SEAS, SEAS_FROM, TEXT_FONT, TRIP_STYLES, clamp, describeStats, drawCard, drawTripFrame,
   labelOffset, mercatorX, mercatorY, momentAt, paintMap, placeOnLeg, roundRect,
 } from './tripMap';
 import { drawLabelLine, finalLabels } from './labelLayout';
 import { makePin, makeVehicle } from './tripModels';
-import { formatDistance } from './tripPlaces';
+import { countryName, formatDistance } from './tripPlaces';
 
 /*
  * The 3D view. The flat map is painted onto a table-like floor around the camera's target, and toy
@@ -49,8 +50,9 @@ class TripStage {
   private floorTexture: THREE.CanvasTexture | null = null;
   private floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), makeFloorMaterial());
   private shade = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.26 }));
-  private vehicles = new Map<TripMode, THREE.Group[]>();
+  private vehicles = new Map<string, THREE.Group[]>();
   private boats: THREE.Group[] = [];
+  private boatRide = '';
   private pins: THREE.Group[] = [];
   private pinColor = '';
   constructor() {
@@ -74,12 +76,14 @@ class TripStage {
     return this.renderer.getContext().isContextLost();
   }
 
-  private fleet(mode: TripMode) {
-    let group = this.vehicles.get(mode);
+  private fleet(mode: TripMode, ride: [string, string]) {
+    // Painted in the map style's colours, so each style keeps its own set
+    const key = `${mode}|${ride.join()}`;
+    let group = this.vehicles.get(key);
     if (!group) {
-      group = mode === 'train' ? [makeVehicle('train'), ...Array.from({ length: COACHES }, () => makeVehicle('coach'))] : [makeVehicle(mode)];
+      group = mode === 'train' ? [makeVehicle('train', ride), ...Array.from({ length: COACHES }, () => makeVehicle('coach', ride))] : [makeVehicle(mode, ride)];
       group.forEach((g) => this.scene.add(g));
-      this.vehicles.set(mode, group);
+      this.vehicles.set(key, group);
     }
     return group;
   }
@@ -201,7 +205,7 @@ class TripStage {
       const leg = legs[m.stop];
       const lift = Math.sin(Math.PI * m.p);
       const s = (leg.mode === 'flight' ? 1.9 : leg.mode === 'helicopter' ? 1.75 : 1.6) * unit * clamp(Math.min(m.raw, 1 - m.raw) * 12);
-      this.fleet(leg.mode).forEach((g, i) => {
+      this.fleet(leg.mode, style.kit.ride).forEach((g, i) => {
         const spot = placeOnLeg(leg, m.along, (-68 * i * s) / view.scale, ((leg.mode === 'train' ? 24 : 40) * Math.max(s, 0.4)) / view.scale);
         // Coaches come out of the station one after another
         const out = i ? clamp((m.along * view.scale - 68 * i * s) / 30 + 0.5) : 1;
@@ -234,14 +238,20 @@ class TripStage {
       });
     }
 
-    // Little boats out at sea
+    // Little boats out at sea, rebuilt in the new colours when the style changes
+    const boatRide = style.kit.ride.join();
+    if (boatRide !== this.boatRide) {
+      for (const old of this.boats) this.scene.remove(old);
+      this.boats = [];
+      this.boatRide = boatRide;
+    }
     let boat = 0;
     for (const [name, lat, lon] of view.scale > SEAS_FROM ? SEAS : []) {
       const turn = Math.round((view.x - mercatorX(lon)) / 1e6) * 1e6;
       const x = X(mercatorX(lon) + turn);
       const z = Z(mercatorY(lat));
       if (Math.abs(x) > floorW / 2 || z < -FLOOR.up * h * 0.5 || z > FLOOR.down * h * 0.5) continue;
-      const g = (this.boats[boat] ??= this.scene.add(makeVehicle('boat')).children.at(-1) as THREE.Group);
+      const g = (this.boats[boat] ??= this.scene.add(makeVehicle('boat', style.kit.ride)).children.at(-1) as THREE.Group);
       boat++;
       const phase = name.length;
       g.visible = true;
@@ -306,15 +316,15 @@ class TripStage {
         c.translate(-px, -py);
       }
       roundRect(c, px + dx + 4, py + dy + 5, l.width, LABEL_HEIGHT, 31);
-      c.fillStyle = INK;
+      c.fillStyle = style.kit.shadow;
       c.fill();
       roundRect(c, px + dx, py + dy, l.width, LABEL_HEIGHT, 31);
-      c.fillStyle = '#FFFFFF';
+      c.fillStyle = style.kit.pill;
       c.fill();
-      c.strokeStyle = INK;
-      c.lineWidth = 4;
+      c.strokeStyle = style.kit.pop;
+      c.lineWidth = 5;
       c.stroke();
-      c.fillStyle = INK;
+      c.fillStyle = style.kit.ink;
       c.font = `700 40px ${TEXT_FONT}`;
       c.textAlign = 'center';
       c.fillText(l.name, px + dx + l.width / 2, py + dy + 33);
@@ -326,7 +336,19 @@ class TripStage {
     const arrivedAt = m.phase === 'stop' ? labels.findIndex((l) => l.first === m.stop) : -1;
     if (m.phase === 'stop' && arrivedAt >= 0) {
       const shown = pop(m.since / 0.32) * (1 - clamp((m.since - route.dwell + 0.14) / 0.14));
-      this.sticker(c, w / 2, h * 0.735, labels[arrivedAt].name, `${arrivedAt + 1} / ${labels.length}`, shown, w * 0.84, routeColor, m.stop);
+      const { stop } = route.points[m.stop];
+      this.card(c, w / 2, h * 0.735, {
+        name: labels[arrivedAt].name,
+        tag: `${arrivedAt + 1} / ${labels.length}`,
+        sub: stop.country ? countryName(stop.country) : '',
+        photo: look.photo?.(stop),
+        scale: shown,
+        maxWidth: w * 0.84,
+        maxPhoto: Math.round(Math.min(210, h * 0.15)),
+        color: routeColor,
+        index: m.stop,
+        kit: style.kit,
+      });
     }
     if (settings.showDistance && (travelling || m.phase === 'stop') && legs.length) {
       const done = legs.slice(0, m.stop).reduce((sum, l) => sum + l.km, 0);
@@ -340,47 +362,143 @@ class TripStage {
       const x = w > h ? 56 + pill / 2 : w / 2;
       const y = w > h ? 56 : h * 0.13;
       roundRect(c, x - pill / 2, y, pill, 86, 43);
-      c.fillStyle = INK;
+      const g = c.createLinearGradient(x - pill / 2, 0, x + pill / 2, 0);
+      g.addColorStop(0, style.kit.pop);
+      // Gen Z fades into lilac; the others stay one solid colour so the white numbers read
+      g.addColorStop(1, style.kit.fade ? style.kit.shadow : style.kit.pop);
+      c.fillStyle = g;
       c.fill();
-      c.fillStyle = '#FFFFFF';
-      c.fillText(words, x, y + 46);
-    }
-    if (m.phase === 'intro' && title) this.sticker(c, w / 2, h * 0.17, title, '', pop(t / 0.4), w * 0.84, routeColor, 0);
-    if (m.phase === 'outro' && m.p > 0.67) {
-      drawCard(c, w, h, title, describeStats(route.stats, settings.unit), clamp(m.p * 3 - 2));
-    }
-  }
-
-  /** Big outlined words, slightly askew, with a small tag above. */
-  private sticker(c: CanvasRenderingContext2D, x: number, y: number, words: string, tag: string, scale: number, maxWidth: number, color: string, index: number) {
-    if (scale <= 0.01) return;
-    c.save();
-    c.translate(x, y);
-    c.rotate(rad(index % 2 ? 2.5 : -2.5));
-    c.scale(scale, scale);
-    c.textAlign = 'center';
-    let size = 150 * clamp(c.canvas.height / c.canvas.width, 0.75, 1);
-    c.font = `800 ${size}px ${DISPLAY_FONT}`;
-    size = Math.min(size, (size * maxWidth) / c.measureText(words).width);
-    c.font = `800 ${size}px ${DISPLAY_FONT}`;
-    c.strokeStyle = INK;
-    c.lineWidth = size * 0.2;
-    c.strokeText(words, 4, 9);
-    c.strokeText(words, 0, 0);
-    c.fillStyle = '#FFFFFF';
-    c.fillText(words, 0, 0);
-    if (tag) {
-      c.font = `700 36px ${TEXT_FONT}`;
-      const width = c.measureText(tag).width + 44;
-      const top = -size * 0.62 - 50;
-      roundRect(c, -width / 2, top, width, 58, 29);
-      c.fillStyle = color;
-      c.fill();
+      c.strokeStyle = style.kit.coast;
       c.lineWidth = 5;
       c.stroke();
       c.fillStyle = '#FFFFFF';
-      c.fillText(tag, 0, top + 31);
+      c.fillText(words, x, y + 46);
     }
+    if (m.phase === 'intro' && title) {
+      this.card(c, w / 2, h * 0.17, { name: title, tag: '', sub: '', scale: pop(t / 0.4), maxWidth: w * 0.84, maxPhoto: 0, color: routeColor, index: 0, kit: style.kit });
+    }
+    if (m.phase === 'outro' && m.p > 0.67) {
+      drawCard(c, w, h, title, describeStats(route.stats, settings.unit), clamp(m.p * 3 - 2), style.kit);
+    }
+  }
+
+  /**
+   * The caption on arrival: a card in the style's colours, slightly askew. With a photo, a small
+   * rounded thumbnail sits at its left, beside the name and country. `y` is the middle of the card.
+   */
+  private card(
+    c: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    o: { name: string; tag: string; sub: string; photo?: StopPhoto; scale: number; maxWidth: number; maxPhoto: number; color: string; index: number; kit: StyleKit }
+  ) {
+    if (o.scale <= 0.01) return;
+    const { kit } = o;
+    const photo = o.maxPhoto > 0 ? o.photo?.image : undefined;
+    const pad = 22;
+    const thumb = photo ? o.maxPhoto : 0;
+    const gap = photo ? 30 : 0;
+    let size = 76;
+    c.font = `800 ${size}px ${DISPLAY_FONT}`;
+    const room = o.maxWidth - (photo ? pad + thumb + gap + 60 : 140);
+    size = Math.min(size, (size * room) / c.measureText(o.name).width);
+    const nameFont = `800 ${size}px ${DISPLAY_FONT}`;
+    const subFont = `600 32px ${TEXT_FONT}`;
+    c.font = nameFont;
+    let textW = c.measureText(o.name).width;
+    if (o.sub) {
+      c.font = subFont;
+      textW = Math.max(textW, c.measureText(`📍 ${o.sub}`).width);
+    }
+    const textH = size + (o.sub ? 50 : 0);
+    const cardH = Math.max(thumb + pad * 2, textH + 64);
+    const cardW = photo ? pad + thumb + gap + textW + 56 : Math.max(textW + 140, 380);
+    const left = -cardW / 2;
+    const top = -cardH / 2;
+
+    c.save();
+    c.translate(x, y);
+    c.rotate(rad(o.index % 2 ? 2.2 : -2.2));
+    c.scale(o.scale, o.scale);
+
+    // Soft shadow, then the card with a gradient rim
+    c.globalAlpha = 0.6;
+    roundRect(c, left + 8, top + 12, cardW, cardH, 40);
+    c.fillStyle = kit.shadow;
+    c.fill();
+    c.globalAlpha = 1;
+    roundRect(c, left, top, cardW, cardH, 40);
+    c.fillStyle = kit.pill;
+    c.fill();
+    const rim = c.createLinearGradient(left, top, left + cardW, top + cardH);
+    rim.addColorStop(0, kit.pop);
+    rim.addColorStop(1, o.color);
+    c.strokeStyle = rim;
+    c.lineWidth = 6;
+    c.stroke();
+
+    if (photo) {
+      // A square thumbnail, cropped from the middle of the photo
+      const fx = left + pad;
+      const fy = -thumb / 2;
+      const side = Math.min(photo.width, photo.height);
+      c.save();
+      roundRect(c, fx, fy, thumb, thumb, 26);
+      c.clip();
+      c.drawImage(photo, (photo.width - side) / 2, (photo.height - side) / 2, side, side, fx, fy, thumb, thumb);
+      c.restore();
+      roundRect(c, fx, fy, thumb, thumb, 26);
+      c.strokeStyle = kit.coast;
+      c.lineWidth = 4;
+      c.stroke();
+      if (o.photo?.auto) {
+        // Credit for photos found on Wikipedia
+        c.font = `600 17px ${TEXT_FONT}`;
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.globalAlpha = 0.6;
+        roundRect(c, fx + 10, fy + thumb - 34, thumb - 20, 24, 12);
+        c.fillStyle = '#000000';
+        c.fill();
+        c.globalAlpha = 1;
+        c.fillStyle = '#FFFFFF';
+        c.fillText('© Wikimedia', fx + thumb / 2, fy + thumb - 22);
+      }
+    }
+
+    // Name and country
+    c.textAlign = photo ? 'left' : 'center';
+    c.textBaseline = 'middle';
+    const tx = photo ? left + pad + thumb + gap : 0;
+    const nameY = o.sub ? -22 : 0;
+    c.fillStyle = kit.ink;
+    c.font = nameFont;
+    c.fillText(o.name, tx, nameY);
+    if (o.sub) {
+      c.globalAlpha = 0.65;
+      c.font = subFont;
+      c.fillText(`📍 ${o.sub}`, tx, nameY + size / 2 + 30);
+      c.globalAlpha = 1;
+    }
+
+    // Counter tag on the top-left corner, the style's emoji on the others
+    c.textAlign = 'center';
+    if (o.tag) {
+      c.font = `700 32px ${TEXT_FONT}`;
+      const tagW = c.measureText(o.tag).width + 40;
+      roundRect(c, left + 26, top - 26, tagW, 54, 27);
+      c.fillStyle = o.color;
+      c.fill();
+      c.strokeStyle = kit.coast;
+      c.lineWidth = 5;
+      c.stroke();
+      c.fillStyle = '#FFFFFF';
+      c.fillText(o.tag, left + 26 + tagW / 2, top + 1);
+    }
+    c.font = `56px system-ui, sans-serif`;
+    c.fillText(kit.emoji[0], left + cardW - 16, top + 6);
+    c.font = `44px system-ui, sans-serif`;
+    c.fillText(kit.emoji[1], left + cardW - 30, top + cardH - 8);
     c.restore();
   }
 }

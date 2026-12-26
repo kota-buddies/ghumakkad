@@ -4,7 +4,7 @@
 # Try changes first on a preview address: tools/deploy.sh preview
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PROJECT="${PROJECT:-mapmasala}"
+PROJECT="${PROJECT:-safarstory}"
 cd "$ROOT"
 if command -v bun >/dev/null; then bun install && bun run build; else npm install && npm run build; fi
 # The first run creates the site; after that this only reports that it exists

@@ -42,9 +42,9 @@
           if (busy) return;
           busy = true;
           const tries = count();
-          const giveUp = () => show('MapMasala didn’t load fully. Check your internet and try again.', true);
+          const giveUp = () => show('SafarStory didn’t load fully. Check your internet and try again.', true);
           if (tries >= TRIES) return giveUp();
-          show('Getting the latest MapMasala…');
+          show('Getting the latest SafarStory…');
           setTimeout(() => {
             // Without internet a reload would end on the browser's own error page
             fetch(location.pathname, { cache: 'no-store' }).then(() => {
@@ -65,12 +65,33 @@
         addEventListener('load', () => setTimeout(() => busy || count(0), 15000));
       })();
     </script>
-    <title>MapMasala — Your trips on a map</title>
+    <script>
+      // The site used to live at mapmasala.pages.dev, which sends people here with what they had saved
+      // there. It is only taken where nothing is saved yet, so it never replaces newer work.
+      (() => {
+        const mark = '#moved=';
+        if (!location.hash.startsWith(mark)) return;
+        try {
+          const saved = JSON.parse(decodeURIComponent(location.hash.slice(mark.length)));
+          const read = (text) => JSON.parse(text || 'null');
+          const used = (trip) => Array.isArray(trip?.stops) && trip.stops.some((s) => s.query || s.name);
+          const marked = (store) => ['visitedStates', 'visitedDistricts'].some((k) => Object.keys(store?.[k] ?? {}).length);
+          const trip = 'ghumakkad_trip_v3';
+          if (used(read(saved[trip])) && !used(read(localStorage.getItem(trip)))) localStorage.setItem(trip, saved[trip]);
+          const map = 'ghumakkad_travel_data_v1';
+          if (marked(read(saved[map])) && !marked(read(localStorage.getItem(map)))) localStorage.setItem(map, saved[map]);
+        } catch {
+          // Unreadable: start as any new visitor would
+        }
+        history.replaceState(null, '', location.pathname);
+      })();
+    </script>
+    <title>SafarStory — Your trips on a map</title>
     <meta
       name="description"
       content="Turn your trips into animated map videos, and colour in every Indian state and district you have visited."
     />
-    <meta property="og:title" content="MapMasala — Your trips on a map" />
+    <meta property="og:title" content="SafarStory — Your trips on a map" />
     <meta
       property="og:description"
       content="Turn your trips into animated map videos, and colour in every Indian state and district you have visited."

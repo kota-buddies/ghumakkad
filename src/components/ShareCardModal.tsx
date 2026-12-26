@@ -85,7 +85,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
   const handleSave = () => {
     canvasRef.current?.toBlob(async (blob) => {
       if (!blob) return setFeedback('Could not make the picture. Please try again.');
-      const file = new File([blob], `mapmasala-india-${layerMode}-map.png`, { type: 'image/png' });
+      const file = new File([blob], `safarstory-india-${layerMode}-map.png`, { type: 'image/png' });
       setFeedback(saveMessage(await saveFile(file), 'picture'));
     }, 'image/png');
   };

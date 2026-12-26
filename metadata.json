@@ -1,5 +1,5 @@
 {
-  "name": "MapMasala",
+  "name": "SafarStory",
   "description": "Turn your trips into animated map videos, and colour in every Indian state and district you have visited.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

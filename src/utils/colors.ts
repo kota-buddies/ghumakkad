@@ -144,6 +144,24 @@ export const MAP_COLOR_THEMES: Record<MapColorKey, MapColorTheme> = {
     ],
     shareVisited: '#A678FF',
   },
+  bubblegum: {
+    key: 'bubblegum',
+    label: 'Gen Z Bubblegum',
+    primary: '#F0509A',
+    primaryHover: '#DB3B86',
+    selectedBorder: '#8C1F55',
+    softBg: '#FFF0F7',
+    softBorder: '#FFC6E0',
+    choropleth: [
+      { minRatio: 0, fill: '#FFFFFF', isDark: false, label: '0%' },
+      { minRatio: 0.0001, fill: '#FFE6F2', isDark: false, label: '1–24%' },
+      { minRatio: 0.25, fill: '#FFC4DF', isDark: false, label: '25–49%' },
+      { minRatio: 0.5, fill: '#FF94C4', isDark: false, label: '50–74%' },
+      { minRatio: 0.75, fill: '#F0509A', isDark: true, label: '75–99%' },
+      { minRatio: 1, fill: '#B8317A', isDark: true, label: '100%' },
+    ],
+    shareVisited: '#FF7AB8',
+  },
 };
 
 export const MAP_COLOR_LIST: MapColorTheme[] = [
@@ -153,6 +171,7 @@ export const MAP_COLOR_LIST: MapColorTheme[] = [
   MAP_COLOR_THEMES.crimson,
   MAP_COLOR_THEMES.teal,
   MAP_COLOR_THEMES.violet,
+  MAP_COLOR_THEMES.bubblegum,
 ];
 
 export function getMapTheme(key: MapColorKey | undefined): MapColorTheme {

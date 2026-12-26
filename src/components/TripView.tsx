@@ -10,6 +10,7 @@ import { getMapTheme } from '../utils/colors';
 import type { TripMap, TripRoute } from '../utils/tripMap';
 import { TRIP_STYLES, buildEmptyRoute, buildTripRoute, loadTripMap } from '../utils/tripMap';
 import { onWiped } from '../utils/redraw';
+import { findAutoPhotos, loadPhotos, photoFor, removePhoto, savePhoto, usePhotosVersion } from '../utils/tripPhotos';
 import { drawTrip } from '../utils/tripScene';
 import { isPlaced, newStop, parseStops, placeToStop, resolveStop } from '../utils/tripPlaces';
 import type { AppView } from './AppHeader';
@@ -26,6 +27,9 @@ interface TripViewProps {
   onOpenProfile: () => void;
 }
 
+const LIST_WIDTH_KEY = 'ghumakkad_trip_list_width';
+const LIST_MIN = 300;
+
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpenProfile }) => {
@@ -33,6 +37,15 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
   const { stops, settings } = trip;
   const roadsVersion = useTripRoads(stops);
   const theme = useMemo(() => getMapTheme(profile.mapColor), [profile.mapColor]);
+  const photosVersion = usePhotosVersion();
+  useEffect(() => {
+    void loadPhotos(stops.map((s) => s.id));
+    // Once, with the stops the page opened with
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (settings.autoPhotos) findAutoPhotos(stops);
+  }, [stops, settings.autoPhotos, photosVersion]);
 
   const [map, setMap] = useState<TripMap | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -43,6 +56,31 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [focusId, setFocusId] = useState<string | null>(null);
+
+  // The list on the left can be dragged wider or narrower on wide screens; the width is remembered
+  const [listWidth, setListWidth] = useState(() => Number(localStorage.getItem(LIST_WIDTH_KEY)) || 380);
+  const mainRef = useRef<HTMLElement>(null);
+  const fitListWidth = (px: number) => Math.round(Math.max(LIST_MIN, Math.min(px, window.innerWidth * 0.65)));
+  useEffect(() => {
+    localStorage.setItem(LIST_WIDTH_KEY, String(listWidth));
+  }, [listWidth]);
+  const startListDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const left = mainRef.current?.getBoundingClientRect().left ?? 0;
+    const move = (ev: PointerEvent) => setListWidth(fitListWidth(ev.clientX - left));
+    const stop = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', stop);
+      handle.removeEventListener('pointercancel', stop);
+      document.body.style.cursor = '';
+    };
+    document.body.style.cursor = 'col-resize';
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', stop);
+    handle.addEventListener('pointercancel', stop);
+  };
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const seekRef = useRef<HTMLInputElement>(null);
@@ -95,8 +133,10 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
   }, [map, stops, roadsVersion, size, speed, title]);
 
   const look = useMemo(
-    () => ({ settings, routeColor: settings.style === 'night' ? theme.shareVisited : theme.primary }),
-    [settings, theme]
+    () => ({ settings, routeColor: (TRIP_STYLES[settings.style] ?? TRIP_STYLES.journal).route, photo: (s: TripStop) => photoFor(s, settings.autoPhotos) }),
+    // photosVersion: a new look redraws the preview when a photo arrives
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [settings, theme, photosVersion]
   );
 
   // The preview keeps the exact shape of the video, as large as the space allows
@@ -201,7 +241,11 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
         shareDisabled={!canShare}
       />
 
-      <main className="flex-1 min-h-0 w-full flex flex-col md:flex-row-reverse">
+      <main
+        ref={mainRef}
+        className="flex-1 min-h-0 w-full flex flex-col md:flex-row-reverse"
+        style={{ '--list-w': `${listWidth}px` } as React.CSSProperties}
+      >
         {/* Preview */}
         <section aria-label="Preview" className="md:flex-1 min-w-0 flex flex-col px-4 pt-3.5 md:p-0">
           <div ref={spaceRef} className="md:flex-1 min-h-0 flex items-center justify-center md:bg-[#BFE9E4] md:overflow-hidden">
@@ -299,7 +343,29 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
         </section>
 
         {/* Places and settings */}
-        <div className="flex flex-col gap-3 min-w-0 px-4 py-4 md:w-[380px] md:shrink-0 md:overflow-y-auto md:border-r md:border-[#E9DFC6] subtle-scroll">
+        {/* Drag handle between the list and the preview (row-reverse puts it between them) */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize the list of places"
+          aria-valuenow={listWidth}
+          aria-valuemin={LIST_MIN}
+          tabIndex={0}
+          onPointerDown={startListDrag}
+          onDoubleClick={() => setListWidth(380)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+              e.preventDefault();
+              setListWidth((w) => fitListWidth(w + (e.key === 'ArrowRight' ? 24 : -24)));
+            }
+          }}
+          title="Drag to resize. Double-click to reset."
+          className="hidden md:flex w-2.5 shrink-0 cursor-col-resize items-center justify-center group touch-none focus:outline-none bg-[#FFF6E3] hover:bg-[#F1E6CC] focus-visible:bg-[#F1E6CC] transition-colors"
+        >
+          <span className="w-1 h-12 rounded-full bg-[#D9CBA8] group-hover:bg-[#111915] group-focus-visible:bg-[#111915] transition-colors" />
+        </div>
+
+        <div className="flex flex-col gap-3 min-w-0 px-4 py-4 md:w-(--list-w) md:shrink-0 md:overflow-y-auto md:border-r md:border-[#E9DFC6] subtle-scroll">
           <section className="bg-white rounded-2xl border border-[#E5E9E4] shadow-2xs px-4 sm:px-5 py-4">
             <label htmlFor="trip-title" className={LABEL}>
               Title on the video (optional)
@@ -343,6 +409,9 @@ export const TripView: React.FC<TripViewProps> = ({ profile, onChangeView, onOpe
                   onRemove={() => change(stops.filter((s) => s.id !== stop.id))}
                   onDragStart={remember}
                   onMove={(delta) => moveStop(i, delta)}
+                  photo={photoFor(stop, settings.autoPhotos)}
+                  onPhoto={(file) => void savePhoto(stop.id, file).catch(() => alert('That photo could not be opened.'))}
+                  onRemovePhoto={() => void removePhoto(stop.id)}
                 />
               ))}
             </Reorder.Group>
@@ -502,6 +571,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, accentColor, se
           ['showDistance', 'Distance counter'],
           ['showCities', 'Names of nearby cities'],
           ['showBorders', 'State and country borders'],
+          ['autoPhotos', 'Photos of places from Wikipedia'],
         ] as const
       ).map(([key, label]) => (
         <label key={key} className="flex items-center gap-3 min-h-10 text-sm font-medium cursor-pointer">
